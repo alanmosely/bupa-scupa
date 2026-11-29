@@ -15,6 +15,8 @@ import {
 
 fs.mkdirSync('.cache/smoke', { recursive: true });
 const archive = fs.mkdtempSync(path.resolve('.cache/smoke/archive-'));
+const invalidArchive = fs.mkdtempSync(path.resolve('.cache/smoke/invalid-archive-'));
+fs.writeFileSync(path.join(invalidArchive, 'workspace.json'), '{}');
 const screenshots =
   process.env.SCUPA_SCREENSHOT_DIR ||
   fs.mkdtempSync(path.join(os.tmpdir(), 'scupa-import-screens-'));
@@ -113,6 +115,47 @@ try {
     /Claimed £100\.00 · Paid £80\.00/,
   );
   assert.doesNotMatch(await page.locator('#version').textContent(), /Preview/);
+  // Cancelling the picker, or choosing the same archive, preserves the current view and report.
+  await page.locator('#search').fill('Example Clinic');
+  await page.locator('#status').selectOption('partial');
+  const changesBeforeFolder = await page.locator('#changes-list').textContent();
+  for (const canceled of [true, false]) {
+    await app.evaluate(
+      ({ dialog }, { canceled, archive }) => {
+        dialog.showOpenDialog = async () => ({ canceled, filePaths: canceled ? [] : [archive] });
+      },
+      { canceled, archive },
+    );
+    await page.locator('#change-folder').click();
+    await page.waitForFunction(() => !document.getElementById('change-folder').disabled);
+    assert.equal(await page.locator('#search').inputValue(), 'Example Clinic');
+    assert.equal(await page.locator('#status').inputValue(), 'partial');
+    assert.equal(await page.locator('#claims tr').count(), 1);
+    assert.equal(await page.locator('#changes').isVisible(), true);
+    assert.equal(await page.locator('#changes-list').textContent(), changesBeforeFolder);
+  }
+  const preferences = path.join(archive, 'app-preferences', 'archive-location.json');
+  const preferencesBefore = fs.existsSync(preferences) ? fs.readFileSync(preferences) : null;
+  const masterBeforeFolder = fs.readFileSync(path.join(archive, 'master', 'claims.csv'));
+  await app.evaluate(({ dialog }, invalidArchive) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [invalidArchive] });
+  }, invalidArchive);
+  await page.locator('#change-folder').click();
+  await page.getByText('Invalid workspace.json.', { exact: false }).waitFor();
+  await page.waitForFunction(() => !document.getElementById('change-folder').disabled);
+  assert.equal(await page.locator('#archive-path').textContent(), archive);
+  assert.equal(await page.locator('#search').inputValue(), 'Example Clinic');
+  assert.deepEqual(
+    fs.existsSync(preferences) ? fs.readFileSync(preferences) : null,
+    preferencesBefore,
+  );
+  // A subsequent write must still target the archive displayed on screen.
+  await page.locator('#reparse').click();
+  await page.getByText('Done. 0 claims added, 0 updated.').waitFor();
+  await page.waitForFunction(() => !document.getElementById('reparse').disabled);
+  assert.deepEqual(fs.readFileSync(path.join(archive, 'master', 'claims.csv')), masterBeforeFolder);
+  assert.equal(fs.existsSync(path.join(invalidArchive, 'parsed.json')), false);
+  await page.locator('#status').selectOption('');
   await page.locator('#search').fill('No matching provider');
   assert.equal(await page.locator('#claims tr').count(), 0);
   await page.locator('#search').fill('Example Clinic');
@@ -351,6 +394,69 @@ try {
   throw error;
 } finally {
   await app.close();
+}
+
+// An invalid startup snapshot leaves archive selection available and operations disabled.
+const recoveryApp = await electron.launch({
+  ...(executablePath ? { executablePath, args: [] } : { args: ['.'] }),
+  env: {
+    ...process.env,
+    SCUPA_DATA_DIR: invalidArchive,
+    SCUPA_APP_DIR: path.join(invalidArchive, 'app-preferences'),
+  },
+  timeout: 60000,
+});
+try {
+  const page = await recoveryApp.firstWindow();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.getByText('Invalid workspace.json.', { exact: false }).waitFor();
+  await page.waitForFunction(() => !document.getElementById('choose-folder').disabled);
+  for (const id of ['sync', 'save-setup', 'reparse'])
+    assert.equal(await page.locator('#' + id).isDisabled(), true);
+  // A repaired current folder can be retried without switching elsewhere first.
+  fs.writeFileSync(
+    path.join(invalidArchive, 'workspace.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      followUps: {},
+      savedViews: [],
+    }),
+  );
+  await recoveryApp.evaluate(({ dialog }, invalidArchive) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [invalidArchive] });
+  }, invalidArchive);
+  await page.locator('#choose-folder').click();
+  await page.waitForFunction(() => !document.getElementById('sync').disabled);
+  assert.equal(await page.locator('#setup-archive-path').textContent(), invalidArchive);
+  assert.equal(await page.locator('#message').isVisible(), false);
+  await recoveryApp.evaluate(({ dialog }, archive) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [archive] });
+  }, archive);
+  await page.locator('#choose-folder').click();
+  await page.waitForFunction(
+    (archive) =>
+      document.getElementById('archive-path').textContent === archive &&
+      !document.getElementById('sync').disabled,
+    archive,
+  );
+  assert.equal(await page.locator('#message').isVisible(), false);
+  assert.equal(await page.locator('#claim-count').textContent(), '2');
+  assert.equal(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(invalidArchive, 'app-preferences', 'archive-location.json'),
+        'utf8',
+      ),
+    ).dataDir,
+    archive,
+  );
+  assert.deepEqual(errors, []);
+  console.log(
+    'Archive selection regressions passed: cancelled and unchanged selections preserve the view, failed switches preserve the active archive and preferences, and startup errors allow recovery.',
+  );
+} finally {
+  await recoveryApp.close();
 }
 
 const agentApp = await electron.launch({

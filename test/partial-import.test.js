@@ -101,6 +101,88 @@ test('padded claim headings keep each invoice with its own claim', { skip: !avai
 });
 
 test(
+  'repeated claim headings retain distinct invoices and defer conflicting assessments',
+  { skip: !available },
+  () => {
+    const root = fixture();
+    const second = statement({ claimed: '20.00', paid: '20.00' }).replace('DEMO-1', 'DEMO-2');
+    const combined = statement() + '\n' + second;
+    pdf(root, 'first', REF, combined);
+    const result = parse(root);
+    assert.equal(result.ok, true);
+    assert.equal(result.result.reviewRequired, 0);
+    assert.equal(result.result.added, 1);
+    const master = path.join(root, 'master', 'claims.csv');
+    const [row] = parseCsv(fs.readFileSync(master, 'utf8'));
+    assert.equal(row.invoice, 'DEMO-1; DEMO-2');
+    assert.equal(row.claimed, '120.0');
+    assert.equal(row.paid, '100.0');
+    assert.equal(parse(root).result.updated, 0);
+    const before = fs.readFileSync(master);
+    for (const conflict of [
+      second.replace('DEMO-2', 'DEMO-1'),
+      second.replace('to you', 'to your healthcare provider'),
+      second.replace('02/01/2000', '09/01/2000'),
+      second.replaceAll('£', '€'),
+    ]) {
+      pdf(root, 'first', REF, statement() + '\n' + conflict);
+      const deferred = parse(root);
+      assert.equal(deferred.ok, true);
+      assert.equal(deferred.result.reviewRequired, 1);
+      assert.deepEqual(fs.readFileSync(master), before);
+    }
+  },
+);
+
+test(
+  'multi-claim conversion summaries cannot bypass payment validation',
+  { skip: !available },
+  () => {
+    const root = fixture();
+    const valid = convertedStatement() + '\n' + statement({ ref: OTHER });
+    pdf(root, 'first', REF, valid);
+    const result = parse(root);
+    assert.equal(result.ok, true);
+    assert.equal(result.result.reviewRequired, 0);
+    const master = path.join(root, 'master', 'claims.csv');
+    const before = fs.readFileSync(master);
+    for (const summary of ['GBP 99.00', 'EUR 64.00', 'GBP 64.005']) {
+      pdf(root, 'first', REF, valid.replace('GBP 64.00', summary));
+      const deferred = parse(root);
+      assert.equal(deferred.ok, true);
+      assert.ok(deferred.result.reviewRequired > 0);
+      assert.equal(deferred.result.updated, 0);
+      assert.deepEqual(fs.readFileSync(master), before);
+    }
+  },
+);
+
+test(
+  'each claim retains its own header payment date through PDF import and reparse',
+  { skip: !available },
+  () => {
+    const root = fixture();
+    const text =
+      statement({ date: '02/01/2000' }) + '\n' + statement({ ref: OTHER, date: '09/01/2000' });
+    pdf(root, 'first', REF, text);
+    const result = parse(root);
+    assert.equal(result.ok, true);
+    assert.equal(result.result.reviewRequired, 0);
+    const master = path.join(root, 'master', 'claims.csv');
+    assert.deepEqual(
+      parseCsv(fs.readFileSync(master, 'utf8')).map((row) => [row.claim_ref, row.payment_date]),
+      [
+        [REF, '2000-01-02'],
+        [OTHER, '2000-01-09'],
+      ],
+    );
+    const before = fs.readFileSync(master);
+    assert.equal(parse(root).result.updated, 0);
+    assert.deepEqual(fs.readFileSync(master), before);
+  },
+);
+
+test(
   'invalid claim headings defer the whole document before invoices can be combined',
   { skip: !available },
   () => {

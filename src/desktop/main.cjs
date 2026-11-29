@@ -47,7 +47,7 @@ function cancelWorker() {
     active.postMessage({ type: 'cancel' });
   }
 }
-function run(command, options = {}) {
+function run(command, options = {}, archive = dataDir) {
   if (active)
     return Promise.reject(
       Object.assign(new Error('An operation is already running.'), { code: 'BUSY' }),
@@ -56,7 +56,7 @@ function run(command, options = {}) {
     const cancelBuffer = new SharedArrayBuffer(4);
     activeCancel = new Int32Array(cancelBuffer);
     const worker = new Worker(path.join(__dirname, 'worker.js'), {
-      workerData: { command, dataDir, pdftotext, cancelBuffer, ...options },
+      workerData: { command, dataDir: archive, pdftotext, cancelBuffer, ...options },
     });
     active = worker;
     let completed = false;
@@ -271,12 +271,15 @@ app
             defaultPath: dataDir,
             properties: ['openDirectory', 'createDirectory'],
           });
-          if (!choice.canceled) {
-            dataDir = choice.filePaths[0];
-            fs.mkdirSync(path.dirname(prefsPath()), { recursive: true });
-            fs.writeFileSync(prefsPath(), JSON.stringify({ dataDir }));
-          }
-          return { ok: true, result: await run('snapshot') };
+          if (choice.canceled) return { ok: true, result: null };
+          const candidate = choice.filePaths[0];
+          if (path.relative(dataDir, candidate) === '')
+            return { ok: true, result: await run('snapshot') };
+          const result = await run('snapshot', {}, candidate);
+          const { atomicWrite } = await import('../core/util.js');
+          atomicWrite(prefsPath(), JSON.stringify({ dataDir: candidate }));
+          dataDir = candidate;
+          return { ok: true, result };
         }
         if (command === 'open-folder') {
           fs.mkdirSync(dataDir, { recursive: true });

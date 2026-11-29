@@ -267,6 +267,77 @@ test('wrapped provider names and a single shared payment date survive multi-clai
     records.every((r) => r.provider === 'Example Clinic' && r.payment_date === '2000-01-02'),
   );
 });
+
+test('header, inline and shared payment dates stay scoped to their assessments', () => {
+  const first = statement({ date: '02/01/2000' });
+  const second = statement({ ref: OTHER, date: '09/01/2000' });
+  const inline = (text) =>
+    text.replace(/Payment date: ([^\n]+)\n(For Claim [^\n]+)\n/, '$2\nPayment date: $1\n');
+  for (const text of [first + '\n' + second, inline(first) + '\n' + inline(second)]) {
+    const rows = parseStatementText(text, 'test_member');
+    assert.deepEqual(
+      rows.map((r) => r.errors),
+      [[], []],
+    );
+    assert.deepEqual(
+      rows.map((r) => r.payment_date),
+      ['2000-01-02', '2000-01-09'],
+    );
+  }
+  const ambiguous = parseStatementText(first + '\nPayment date: 09/01/2000', 'test_member')[0];
+  assert.ok(ambiguous.errors.some((e) => e.code === 'AMBIGUOUS_PAYMENT_DATE'));
+});
+
+test('conversion summaries validate per-claim and combined payments across claim headings', () => {
+  const first = convertedStatement({ nonPayable: false });
+  const second = convertedStatement({ ref: OTHER, nonPayable: false });
+  const combined =
+    first.slice(0, first.indexOf('How we calculate')) +
+    '\n' +
+    second.replace('GBP 64.00', 'GBP 128.00');
+  for (const text of [first + '\n' + second, combined]) {
+    const rows = parseStatementText(text, 'test_member');
+    assert.deepEqual(
+      rows.map((r) => r.errors),
+      [[], []],
+    );
+    assert.deepEqual(
+      rows.map((r) => r.paid),
+      ['64.0', '64.0'],
+    );
+  }
+  for (const text of [
+    combined.replace('GBP 128.00', 'GBP 64.00'),
+    combined.replace('GBP 128.00', 'EUR 128.00'),
+    combined.replace('GBP 128.00', 'GBP 128.005'),
+  ]) {
+    const rows = parseStatementText(text, 'test_member');
+    assert.ok(rows.every((r) => r.errors.some((e) => e.code === 'INVALID_CONVERSION_TOTAL')));
+  }
+});
+test('converted claims retain valid summaries beside ordinary claims in either order', () => {
+  for (const text of [
+    statement() + '\n' + convertedStatement({ ref: OTHER }),
+    convertedStatement() + '\n' + statement({ ref: OTHER }),
+  ]) {
+    assert.deepEqual(
+      parseStatementText(text, 'test_member').map((r) => r.errors),
+      [[], []],
+    );
+  }
+});
+
+test('repeated claim headings reject overlapping invoice sets within the same PDF', () => {
+  const first = statement();
+  const second = statement()
+    .slice(statement().indexOf('For treatment at'))
+    .replace('DEMO-1', 'DEMO-2');
+  const text = first + '\n' + second + '\n' + statement().replace('DEMO-1', 'DEMO-2');
+  const rows = parseStatementText(text, 'test_member');
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0].errors.some((e) => e.code === 'AMBIGUOUS_INVOICES'));
+});
+
 test('corrected paid assessments clear automatic flags while partial, rejected, pending and personal follow-ups remain', () => {
   const paid = record({ paid: '100.00' });
   const partial = { ...record(), claim_ref: OTHER };

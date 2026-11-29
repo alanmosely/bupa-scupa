@@ -3,7 +3,7 @@ type ParseResult = ReturnType<typeof import('../core/service.js').reparse>;
 type UiCommand<Options, Result> = { options: Options; result: Result };
 interface UiCommands {
   snapshot: UiCommand<undefined, Snapshot>;
-  folder: UiCommand<undefined, Snapshot>;
+  folder: UiCommand<undefined, Snapshot | null>;
   setup: UiCommand<{ names: string[] }, Snapshot>;
   'update-household': UiCommand<{ edits: Array<{ id: string; displayName: string }> }, Snapshot>;
   sync: UiCommand<

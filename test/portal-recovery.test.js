@@ -22,6 +22,7 @@ function fixture(
     cancel = false,
     olderUnseen = false,
     emptyClaims = false,
+    historicalForeign = false,
     navigationFailure = null,
   } = {},
 ) {
@@ -37,10 +38,17 @@ function fixture(
   atomicWrite(
     MASTER,
     toCsv(
-      (emptyClaims ? [] : unknownMember ? [REF] : [REF, OTHER]).map((claim_ref, index) => ({
+      (emptyClaims
+        ? []
+        : unknownMember
+          ? [REF]
+          : historicalForeign
+            ? [REF, OTHER, OLDER_UNSEEN]
+            : [REF, OTHER]
+      ).map((claim_ref, index) => ({
         ...Object.fromEntries(HEADERS.map((field) => [field, ''])),
         claim_ref,
-        member: index ? 'second' : 'holder',
+        member: claim_ref === OLDER_UNSEEN ? 'holder' : index ? 'second' : 'holder',
         received_date: '2000-01-01',
         ...(olderUnseen && claim_ref === REF
           ? {
@@ -118,6 +126,8 @@ function fixture(
             : claimId === REF && olderUnseen
               ? [REF, OLDER_UNSEEN]
               : [claimId];
+          if (historicalForeign && selected === 'second' && (!expiry || signIns))
+            refs.push(OLDER_UNSEEN);
           return {
             status: 200,
             url: BUPA_ORIGIN + argument,
@@ -286,6 +296,18 @@ test('manual sign-in recovery between members remains cancellable', async () => 
   const trial = fixture('between-members', { cancel: true });
   await assert.rejects(fetchHousehold(trial.options), { code: 'CANCELLED' });
   trial.verify();
+});
+
+test('historical ownership remains protected during member selection and sign-in recovery', async () => {
+  for (const expiry of [null, 'selected-list']) {
+    const trial = fixture(expiry, { historicalForeign: true });
+    const before = fs.readFileSync(MASTER);
+    await assert.rejects(fetchHousehold(trial.options), /known refs/);
+    assert.deepEqual(trial.detailRequests, [REF]);
+    assert.equal(fs.existsSync(path.join(RAW, 'second', OLDER_UNSEEN)), false);
+    assert.deepEqual(fs.readFileSync(MASTER), before);
+    trial.verifyClosed();
+  }
 });
 
 test('normal sync archives an older untracked reference only after verifying the member', async () => {

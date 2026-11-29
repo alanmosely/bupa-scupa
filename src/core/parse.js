@@ -31,6 +31,8 @@ const LIMIT_REASON = /paid the maximum allowed|adjusted this claim to reduce/i;
 const INVOICE_HEADING = /^\s*For\s+treatment\s+at\s+([\s\S]+?)\s*\(provider\s+invoice\s+([^)]+)\)/i;
 const ADJUSTMENT_TOTAL = /Total\s+adjustment\s+payment\s+made\b/gi;
 const CLAIM_HEADING = /\bFor\s+Claim\s+(CL\d{12})\b/gi;
+const PAYMENT_DATE =
+  /(?:payment date|date of payment|paid(?: to you)? on)[:\s]*(\d{2}\/\d{2}\/\d{4})/gi;
 const matchesCurrency = (amount, currency) =>
   (!amount.includes('£') || currency === 'GBP') && (!amount.includes('€') || currency === 'EUR');
 
@@ -185,20 +187,8 @@ function compareStatements(a, b) {
   );
 }
 
-function findPaymentDate(text) {
-  const m = /(?:payment date|date of payment|paid(?: to you)? on)[:\s]*(\d{2}\/\d{2}\/\d{4})/i.exec(
-    text,
-  );
-  return m ? ddmmyyyyToIso(m[1]) : '';
-}
-
-function sharedPaymentDate(text) {
-  const dates = [
-    ...text.matchAll(
-      /(?:payment date|date of payment|paid(?: to you)? on)[:\s]*(\d{2}\/\d{2}\/\d{4})/gi,
-    ),
-  ].map((match) => ddmmyyyyToIso(match[1]));
-  return new Set(dates).size === 1 ? dates[0] : '';
+function paymentDates(text) {
+  return [...new Set([...text.matchAll(PAYMENT_DATE)].map((m) => ddmmyyyyToIso(m[1])))];
 }
 
 export function parseStatementText(rawText, member) {
@@ -210,18 +200,74 @@ export function parseStatementText(rawText, member) {
   if (!marks.length) return [];
   const invalidHeading = [...text.matchAll(/\bFor\s+Claim\b/gi)].length !== marks.length;
 
+  // Header dates precede their claim heading. Move the next header out of the
+  // preceding claim, while retaining layouts with a single shared footer date.
+  const headerDates = paymentDates(text.slice(0, marks[0].idx)).length > 0;
+  const starts = marks.map((mark, index) => {
+    if (!index) return 0;
+    const previous = marks[index - 1].idx;
+    const between = text.slice(previous, mark.idx);
+    const date = [...between.matchAll(PAYMENT_DATE)].at(-1);
+    return headerDates &&
+      date &&
+      !/For\s+treatment|Total\s+(?:adjustment\s+)?payment/i.test(between.slice(date.index))
+      ? previous + date.index
+      : mark.idx;
+  });
+  const sharedDates = paymentDates(text);
   const records = [];
+  let paymentGroup = [];
   for (let i = 0; i < marks.length; i++) {
-    const seg = text.slice(marks[i].idx, marks[i + 1] ? marks[i + 1].idx : undefined);
+    const seg = text.slice(starts[i], starts[i + 1]);
     const record = parseClaimSegment(seg, marks[i].ref, member, text, marks.length);
+    const dates = paymentDates(seg);
+    record.payment_date = dates[0] || (sharedDates.length === 1 ? sharedDates[0] : '');
+    if (dates.length > 1)
+      record.errors.push({
+        code: 'AMBIGUOUS_PAYMENT_DATE',
+        message: 'conflicting payment dates for one assessment — review manually',
+      });
     if (invalidHeading)
       record.errors.push({
         code: 'INVALID_CLAIM_REFERENCE',
         message: 'a claim heading has an invalid reference — review the whole statement',
       });
     records.push(record);
+    if (record.currency !== record.paid_currency) paymentGroup.push(record);
+    if (/^\s*Payment\s+amount\b/im.test(seg)) {
+      // A summary covers converted claims since the previous summary. This supports
+      // both per-claim conversions and one combined payment after several claims.
+      const currency = paymentGroup[0]?.paid_currency;
+      const paid = paymentGroup.reduce((sum, r) => sum + Number(r.paid), 0);
+      if (
+        paymentGroup.length &&
+        (!paymentGroup.every((r) => r.paid_currency === currency) ||
+          !conversionPaymentAgrees(seg, currency, paid))
+      )
+        for (const r of paymentGroup)
+          r.errors.push({
+            code: 'INVALID_CONVERSION_TOTAL',
+            message: 'conversion payment disagrees with the covered claim totals — review manually',
+          });
+      paymentGroup = [];
+    }
   }
-  return records;
+  const byRef = new Map();
+  for (const record of records) {
+    const invoices = byRef.get(record.claim_ref) || [];
+    invoices.push(record);
+    byRef.set(record.claim_ref, invoices);
+  }
+  return [...byRef.values()].map((invoices) => {
+    if (invoices.length === 1) return invoices[0];
+    const record = combineInvoices(invoices);
+    if (new Set(invoices.map((r) => r.payment_date)).size > 1)
+      record.errors.push({
+        code: 'AMBIGUOUS_PAYMENT_DATE',
+        message: 'repeated claim headings have different payment dates — review manually',
+      });
+    return record;
+  });
 }
 
 function currentAssessment(segment, errors) {
@@ -277,6 +323,71 @@ function currentAssessment(segment, errors) {
   return current.join('');
 }
 
+function combineInvoices(invoices, errors = []) {
+  const first = invoices[0];
+  const compatible = invoices.every(
+    (invoice) =>
+      invoice.invoice &&
+      invoice.currency === first.currency &&
+      invoice.paid_currency === first.paid_currency &&
+      invoice.paid_to === first.paid_to,
+  );
+  const invoiceNumbers = invoices.flatMap((invoice) => invoice.invoice.split('; '));
+  const unique = new Set(invoiceNumbers).size === invoiceNumbers.length;
+  const invoiceErrors = invoices.flatMap((invoice) => invoice.errors);
+  if (!compatible || !unique)
+    invoiceErrors.push({
+      code: 'AMBIGUOUS_INVOICES',
+      message: 'invoice identities, currencies or payment recipients conflict — review manually',
+    });
+  const sum = (items, field) =>
+    fmtMoney(items.reduce((total, invoice) => total + Number(invoice[field]), 0));
+  const paidInvoices = invoices.filter((invoice) => invoice.status !== CLAIM_STATUS.duplicate);
+  // Already-assessed invoices do not create a new shortfall alongside a
+  // separately paid invoice. Retain their identity and outcome in the notes.
+  const current = invoices.some((invoice) => Number(invoice.paid) > 0) ? paidInvoices : invoices;
+  const claimed = sum(current, 'claimed');
+  const paid = sum(invoices, 'paid');
+  const status = invoices.every((invoice) => invoice.status === CLAIM_STATUS.duplicate)
+    ? CLAIM_STATUS.duplicate
+    : current.every((invoice) => invoice.status === CLAIM_STATUS.paid)
+      ? CLAIM_STATUS.paid
+      : current.every((invoice) =>
+            [CLAIM_STATUS.paid, CLAIM_STATUS.planRate].includes(invoice.status),
+          )
+        ? CLAIM_STATUS.planRate
+        : Number(paid) === 0
+          ? CLAIM_STATUS.rejected
+          : CLAIM_STATUS.partial;
+  return {
+    ...first,
+    claimed,
+    paid,
+    status,
+    provider: [...new Set(invoices.map((invoice) => invoice.provider))].join('; '),
+    invoice: invoices.map((invoice) => invoice.invoice).join('; '),
+    treatment_date:
+      invoices
+        .map((invoice) => invoice.treatment_date)
+        .filter(Boolean)
+        .sort()[0] || '',
+    payment_date: first.payment_date,
+    benefit_categories: [
+      ...new Set(invoices.map((invoice) => invoice.benefit_categories).filter(Boolean)),
+    ].join('; '),
+    is_dental: invoices.some((invoice) => invoice.is_dental === 'True') ? 'True' : 'False',
+    notes: invoices
+      .filter((invoice) => invoice.notes || invoice.status === CLAIM_STATUS.duplicate)
+      .map(
+        (invoice) =>
+          `Invoice ${invoice.invoice}: ${invoice.status}${invoice.notes ? ' — ' + invoice.notes : ''}`,
+      )
+      .join(' | '),
+    warnings: invoices.flatMap((invoice) => invoice.warnings),
+    errors: [...errors, ...invoiceErrors],
+  };
+}
+
 function parseClaimSegment(seg, ref, member, fullText, nClaims) {
   const warnings = [];
   /** @type {Array<{code: string, message: string}>} */
@@ -297,85 +408,16 @@ function parseClaimSegment(seg, ref, member, fullText, nClaims) {
         Math.max(nClaims, 2),
       ),
     );
-    const first = invoices[0];
-    const compatible = invoices.every(
-      (invoice) =>
-        invoice.invoice &&
-        invoice.currency === first.currency &&
-        invoice.paid_currency === first.paid_currency &&
-        invoice.paid_to === first.paid_to,
-    );
-    const unique = new Set(invoices.map((invoice) => invoice.invoice)).size === invoices.length;
-    const invoiceErrors = invoices.flatMap((invoice) => invoice.errors);
     if (
       /^\s*\d{2}\/\d{2}\/\d{4}\b|Total\s+payment\s+made\s+to/im.test(
         assessment.slice(0, invoiceMarks[0].index),
       )
     )
-      invoiceErrors.push({
+      errors.push({
         code: 'AMBIGUOUS_INVOICES',
         message: 'assessment amounts precede the first invoice — review manually',
       });
-    if (!compatible || !unique)
-      invoiceErrors.push({
-        code: 'AMBIGUOUS_INVOICES',
-        message: 'invoice identities, currencies or payment recipients conflict — review manually',
-      });
-    const sum = (items, field) =>
-      fmtMoney(items.reduce((total, invoice) => total + Number(invoice[field]), 0));
-    const paidInvoices = invoices.filter((invoice) => invoice.status !== CLAIM_STATUS.duplicate);
-    // Already-assessed invoices do not create a new shortfall alongside a
-    // separately paid invoice. Retain their identity and outcome in the notes.
-    const current = invoices.some((invoice) => Number(invoice.paid) > 0) ? paidInvoices : invoices;
-    const claimed = sum(current, 'claimed');
-    const paid = sum(invoices, 'paid');
-    if (
-      nClaims === 1 &&
-      first.currency !== first.paid_currency &&
-      !conversionPaymentAgrees(fullText, first.paid_currency, paid)
-    )
-      invoiceErrors.push({
-        code: 'INVALID_CONVERSION_TOTAL',
-        message: 'conversion payment disagrees with the invoice totals — review manually',
-      });
-    const status = invoices.every((invoice) => invoice.status === CLAIM_STATUS.duplicate)
-      ? CLAIM_STATUS.duplicate
-      : current.every((invoice) => invoice.status === CLAIM_STATUS.paid)
-        ? CLAIM_STATUS.paid
-        : current.every((invoice) =>
-              [CLAIM_STATUS.paid, CLAIM_STATUS.planRate].includes(invoice.status),
-            )
-          ? CLAIM_STATUS.planRate
-          : Number(paid) === 0
-            ? CLAIM_STATUS.rejected
-            : CLAIM_STATUS.partial;
-    return {
-      ...first,
-      claimed,
-      paid,
-      status,
-      provider: [...new Set(invoices.map((invoice) => invoice.provider))].join('; '),
-      invoice: invoices.map((invoice) => invoice.invoice).join('; '),
-      treatment_date:
-        invoices
-          .map((invoice) => invoice.treatment_date)
-          .filter(Boolean)
-          .sort()[0] || '',
-      payment_date: findPaymentDate(seg) || sharedPaymentDate(fullText),
-      benefit_categories: [
-        ...new Set(invoices.map((invoice) => invoice.benefit_categories).filter(Boolean)),
-      ].join('; '),
-      is_dental: invoices.some((invoice) => invoice.is_dental === 'True') ? 'True' : 'False',
-      notes: invoices
-        .filter((invoice) => invoice.notes || invoice.status === CLAIM_STATUS.duplicate)
-        .map(
-          (invoice) =>
-            `Invoice ${invoice.invoice}: ${invoice.status}${invoice.notes ? ' — ' + invoice.notes : ''}`,
-        )
-        .join(' | '),
-      warnings: invoices.flatMap((invoice) => invoice.warnings),
-      errors: [...errors, ...invoiceErrors],
-    };
+    return combineInvoices(invoices, errors);
   }
   const currencies = statementCurrencies(
     fullText.slice(0, fullText.search(/\bFor\s+Claim\b/i)),
@@ -476,11 +518,6 @@ function parseClaimSegment(seg, ref, member, fullText, nClaims) {
         message:
           'conversion total must give both amounts in their labelled currencies — review manually',
       });
-    if (converted && nClaims === 1 && !conversionPaymentAgrees(fullText, currencies.paid, paid))
-      errors.push({
-        code: 'INVALID_CONVERSION_TOTAL',
-        message: 'conversion payment disagrees with the statement total — review manually',
-      });
   }
 
   const isDup = DUP_WORDING.test(assessment.replace(/\s+/g, ' '));
@@ -553,10 +590,7 @@ function parseClaimSegment(seg, ref, member, fullText, nClaims) {
     benefit_categories: categories,
     is_dental: isDental,
     provider,
-    payment_date:
-      findPaymentDate(seg) ||
-      findPaymentDate(fullText.slice(0, fullText.search(/\bFor\s+Claim\b/i))) ||
-      sharedPaymentDate(fullText),
+    payment_date: '',
     notes,
     invoice,
     warnings,

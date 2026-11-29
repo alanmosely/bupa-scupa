@@ -43,9 +43,12 @@ function setBusy(value) {
     'remove-view',
     'save-follow-up',
   ]))
-    $(id).disabled = value;
+    $(id).disabled =
+      value ||
+      (!data && !['choose-folder', 'change-folder', 'archive-help', 'error-help'].includes(id));
   $('progress').hidden = !value;
   $('cancel').hidden = !value;
+  if (!value && !data) $('setup').hidden = false;
   if (data) renderRows();
 }
 function amount(currency, value) {
@@ -517,7 +520,7 @@ function renderChanges(result, previousRows) {
 }
 /** @template {'sync' | 'parse' | 'setup'} K @param {K} command @param {UiArgs<K>} args */
 async function operate(command, ...args) {
-  if (busy) return;
+  if (busy || !data) return;
   clearChanges();
   message('');
   setBusy(true);
@@ -564,8 +567,18 @@ $('cancel').onclick = () => {
 };
 for (const id of /** @type {const} */ (['choose-folder', 'change-folder']))
   $(id).onclick = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      data = await call('folder');
+      const selected = await call('folder');
+      if (!selected) return;
+      const changedArchive = !data || selected.dataDir !== data.dataDir;
+      data = selected;
+      message('');
+      if (!changedArchive) {
+        render();
+        return;
+      }
       clearChanges();
       $('claim-dialog').close();
       $('saved-view').value = '';
@@ -575,6 +588,8 @@ for (const id of /** @type {const} */ (['choose-folder', 'change-folder']))
       applyQuery();
     } catch (e) {
       message(e.message, true);
+    } finally {
+      setBusy(false);
     }
   };
 $('open-folder').onclick = () => call('open-folder').catch((e) => message(e.message, true));

@@ -591,7 +591,7 @@ export async function fetchHousehold({
       }
       // Keep the archive's references separate from the verified portal list used for recovery.
       const archived = byMember[id] ?? new Set();
-      byMember[id] = new Set(all.map((c) => c.claimId));
+      byMember[id] = new Set([...archived, ...all.map((c) => c.claimId)]);
       const since = fullRefresh ? '000000' : sinceFromRef(latest[id], 14);
       const selected = selectClaims(all, { since, archived, awaiting: stubs[id], fullRefresh });
       /** @type {{member: string, since: string, exportedAt: string, claims: Array<{claimId: string, recievedDate: string, files: string[]}>}} */
