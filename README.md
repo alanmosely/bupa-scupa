@@ -36,27 +36,28 @@ additional sorting. You can also sort with the column headings. The **Views** me
 lets you save and reuse these settings for this archive.
 **Export shown claims** exports the current results in the same order.
 
-## Version 0.3.3
+## Version 0.3.4
 
-[Download the 0.3.3 EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.3/bupa-scupa-x64.exe),
-[application ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.3/bupa-scupa-0.3.3-x64.zip),
-[corresponding source](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.3/bupa-scupa-0.3.3-source.zip)
-or [SHA-256 checksums](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.3/SHA256SUMS.txt).
+[Download the 0.3.4 EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.4/bupa-scupa-x64.exe),
+[application ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.4/bupa-scupa-0.3.4-x64.zip),
+[corresponding source](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.4/bupa-scupa-0.3.4-source.zip)
+or [SHA-256 checksums](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.4/SHA256SUMS.txt).
 
-Interrupted archive recovery can be retried after its owner has stopped. If a
-change report cannot be written after claims are saved, SCUPA now confirms the
-saved changes and retains the report for a later retry. Rechecking saved PDFs
-recovers that report without importing the same claims again.
+Statement parsing retains distinct invoices under repeated claim headings, checks
+conversion summaries against the claims they cover and associates payment dates
+with their assessments. Conflicting invoice details require review. Sync keeps
+historical member references when verifying claim ownership.
 
-Statement parsing keeps padded claim headings separate and refuses malformed
-amounts or inconsistent conversion totals. Member-page navigation uses
-cancellable retries, and linked files or folders cannot bypass archive boundaries.
-Concurrent portable launches also keep their extracted application files separate.
+Archive selection validates a folder before switching. Cancelling selection keeps
+the current view, and a loading error leaves the folder chooser available.
 
 Back up the entire archive and close SCUPA before replacing the application.
-Older recovery guards without owner information still require the documented
-manual recovery. The binaries are unsigned, and a fresh packaged live sync
-remains outstanding. See the [release and upgrade notes](docs/RELEASE_NOTES_0.3.3.md).
+The 0.3.4 build passed 151 automated tests with required PDF and FFmpeg checks,
+packaged and portable smoke tests, concurrent portable-launch checks, and release
+artifact verification on Windows 11 x64, build 26300. GitHub's uploaded asset
+digests match the local checksums. The binaries are unsigned. A fresh Windows
+installation and a new live end-to-end household sync remain untested. See the
+[release and upgrade notes](docs/RELEASE_NOTES_0.3.4.md).
 
 ## Updating an existing archive
 
