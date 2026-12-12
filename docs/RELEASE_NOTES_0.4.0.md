@@ -1,5 +1,10 @@
 # BUPA SCUPA 0.4.0
 
+[Portable EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-x64.exe) ·
+[Application ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-0.4.0-x64.zip) ·
+[Source ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-0.4.0-source.zip) ·
+[SHA-256 checksums](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/SHA256SUMS.txt)
+
 ## Follow changes to your claims
 
 - Open **Recent changes** to see additions and reassessments across sessions.
@@ -40,7 +45,7 @@ coverage, revision handling and limitations.
 
 The unsigned Windows x64 build requires Windows 10 or 11. Sync uses an installed
 copy of Edge or Chrome and requires manual sign-in and member confirmation.
-The candidate was tested on Windows 11 x64 build 26300. MembersWorld maintenance
+The release build was tested on Windows 11 x64 build 26300. MembersWorld maintenance
 prevented completion of a fresh household sync and comparison with live statements.
 Testing on a fresh Windows installation is also outstanding. See
 [validation](VALIDATION.md) for details.

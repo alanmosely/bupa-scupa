@@ -1,6 +1,13 @@
 # Validation
 
-## Version 0.4.0 candidate — 12 December 2026
+## Version 0.4.0 release — 12 December 2026
+
+[Version 0.4.0](https://github.com/alanmosely/bupa-scupa/releases/tag/v0.4.0)
+was published from `2132070`. Its source tree matches the previously tested
+commit `65a7286`. The final review compared the 115 source files with the
+index and the source ZIP. GitHub's SHA-256 digests matched the local EXE,
+application ZIP, source ZIP and checksum manifest. The permanent EXE link
+resolved to 0.4.0. No tests were rerun during publication.
 
 The local Windows 11 x64 build (26300) passed all 172 automated tests with
 PDF and FFmpeg source checks required and zero skips. A clean install from

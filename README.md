@@ -38,7 +38,12 @@ lets you save and reuse these settings for this archive.
 
 ## What's new in 0.4.0
 
-The 0.4.0 candidate adds a claim timeline, a persistent list of recent
+[Download the 0.4.0 EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-x64.exe),
+[application ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-0.4.0-x64.zip),
+[corresponding source](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-0.4.0-source.zip)
+or [SHA-256 checksums](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/SHA256SUMS.txt).
+
+Version 0.4.0 adds a claim timeline, a persistent list of recent
 changes and a breakdown of the filtered claims by member, provider or month.
 Select a dashboard number or group to inspect the underlying claims. Shortfalls
 are prompts to compare an invoice with a statement. They do not establish a debt.
@@ -47,9 +52,13 @@ Open **Archive options** to check the archive, create a verified backup or
 verify an existing one. **Restore a backup** in the footer creates a separate
 copy. Keep the entire backup private. See [archive and recovery](docs/ARCHIVE.md)
 for coverage and limitations. Read the [0.4.0 upgrade notes](docs/RELEASE_NOTES_0.4.0.md)
-before rechecking existing claims. The downloads below are for 0.3.4.
+before rechecking existing claims.
 
-## Version 0.3.4
+The Windows x64 binaries are unsigned. MembersWorld maintenance interrupted
+live acceptance during sign-in. See [validation](docs/VALIDATION.md) for
+the checks that passed and the remaining limitations.
+
+## Previous version 0.3.4
 
 [Download the 0.3.4 EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.4/bupa-scupa-x64.exe),
 [application ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.4/bupa-scupa-0.3.4-x64.zip),
