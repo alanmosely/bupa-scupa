@@ -22,6 +22,7 @@ saveConfig({
 });
 let context;
 let listResponse;
+let maintenanceStatus;
 let detailsResponse;
 let statementPending = false;
 let downloadStatements = false;
@@ -80,6 +81,14 @@ async function launchBrowser(options) {
         return;
       }
       let html;
+      if (maintenanceStatus) {
+        await route.fulfill({
+          status: maintenanceStatus,
+          contentType: 'text/html',
+          body: '<h1>We&#39;re updating <span>MembersWorld</span>.</h1>',
+        });
+        return;
+      }
       if (url.pathname.endsWith('DownloadFile')) {
         const ref = url.searchParams.get('fileId');
         assert.ok([REF, OTHER].includes(ref));
@@ -146,6 +155,18 @@ async function launchBrowser(options) {
 const { reparse } = await import('../src/core/service.js');
 const directory = path.join(RAW, 'test_member', REF);
 const currentFile = path.join(directory, 'current.json');
+for (maintenanceStatus of [200, 503]) {
+  await assert.rejects(
+    fetchHousehold({
+      launchBrowser,
+      confirmMember: async () => assert.fail('Maintenance must stop before confirmation'),
+      emit: ({ message }) => assert.doesNotMatch(message, /Waiting/),
+    }),
+    { code: 'BUPA_MAINTENANCE', retryable: false },
+  );
+  assert.equal(fs.existsSync(MASTER), false);
+}
+maintenanceStatus = undefined;
 downloadStatements = true;
 downloadFailure = true;
 await assert.rejects(
@@ -411,5 +432,5 @@ try {
   await browser.close();
 }
 console.log(
-  'Synthetic portal smoke passed: member checks, zero claims, pending statements, full refresh, PDF revisions, validated browser download fallback, private diagnostics, failed download preservation, interrupted-download resume, 100-claim rate limits, cancellation, and refusal of unfamiliar responses. No real Bupa requests.',
+  'Synthetic portal smoke passed: maintenance, member checks, zero claims, pending statements, full refresh, PDF revisions, validated browser download fallback, private diagnostics, failed download preservation, interrupted-download resume, 100-claim rate limits, cancellation, and refusal of unfamiliar responses. No real Bupa requests.',
 );

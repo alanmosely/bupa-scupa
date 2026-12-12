@@ -7,6 +7,9 @@ import {
   validatePortalResponse,
   retry,
   verifyMemberRefs,
+  maintenanceHeading,
+  maintenanceError,
+  isMaintenanceHtml,
 } from './safety.js';
 const ORIGIN = BUPA_ORIGIN;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -14,6 +17,12 @@ const check = (signal) => {
   if (signal?.aborted)
     throw new ScupaError('CANCELLED', 'Sync cancelled. Downloaded PDFs have been kept.');
 };
+async function checkMaintenancePage(page) {
+  const heading = page.locator('h1:visible, h2:visible, h3:visible, [role="heading"]:visible', {
+    hasText: maintenanceHeading,
+  });
+  if (await heading.count()) throw maintenanceError();
+}
 async function checkPageSession(page, request) {
   validatePortalResponse(
     {
@@ -35,7 +44,7 @@ async function portalHtml(page, endpoint, request) {
       credentials: 'same-origin',
       signal: AbortSignal.timeout(30000),
     });
-    const html = response.ok ? await response.text() : '';
+    const html = response.ok || response.status === 503 ? await response.text() : '';
     return {
       status: response.status,
       url: response.url,
@@ -46,6 +55,7 @@ async function portalHtml(page, endpoint, request) {
       html,
     };
   }, endpoint);
+  if (response.html && isMaintenanceHtml(response.html)) throw maintenanceError();
   validatePortalResponse(response, request);
   return response.html;
 }
@@ -137,6 +147,8 @@ async function links(page) {
 }
 async function openPortalPage(page, href) {
   const response = await page.goto(href, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  if (!response || response.status() === 503 || response.status() < 400)
+    await checkMaintenancePage(page);
   // Navigation can be rate-limited independently of the claims API. Successful
   // redirects remain available for the human to complete login and MFA.
   if (response && response.status() >= 400)
@@ -264,13 +276,15 @@ async function waitForLogin(page, signal, onRetry) {
         'The Bupa browser was closed. Start sync again and keep it open.',
       );
     try {
+      // The browser may have redirected after the initial navigation, including during MFA.
+      await checkMaintenancePage(page);
       if (new URL(page.url()).origin === ORIGIN) {
         await retry(() => portalList(page), { attempts: 4, delayMs: 2000, signal, onRetry });
         return;
       }
     } catch (error) {
       check(signal);
-      if (error.code === 'BUPA_RATE_LIMITED' || error.code === 'BUPA_REQUEST_FAILED') throw error;
+      if (error instanceof ScupaError && error.code !== 'SESSION_EXPIRED') throw error;
       /* Login and MFA are performed by the human. */
     }
     await sleep(2500, undefined, { signal });

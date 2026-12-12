@@ -208,6 +208,10 @@ export function mergeRecords(
     for (const f of ['claimed', 'paid']) {
       if (!sameAmount(existing[f], rec[f])) diffs.push({ field: f, from: existing[f], to: rec[f] });
     }
+    // A date belongs to the selected assessment. Keep an unknown date blank
+    // on an undated replacement, with the previous date recorded in history.
+    if (existing.payment_date !== row.payment_date)
+      diffs.push({ field: 'payment_date', from: existing.payment_date, to: row.payment_date });
     // Identity and audit notes stay intact. Missing metadata does not erase known values.
     for (const f of [
       'received_date',
@@ -215,7 +219,6 @@ export function mergeRecords(
       'currency',
       'paid_currency',
       'status',
-      'payment_date',
       'paid_to',
       'benefit_categories',
       'is_dental',

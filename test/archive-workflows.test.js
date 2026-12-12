@@ -9,6 +9,7 @@ import { archivePaths } from '../src/core/util.js';
 import { parseRawDir } from '../src/core/parse.js';
 import { loadHistory } from '../src/core/history.js';
 import { documentHash } from '../src/core/documents.js';
+import { downloadProgress } from '../src/core/download-progress.js';
 import { createBackup, verifyBackup, restoreBackup, checkIntegrity } from '../src/core/backup.js';
 import { queryClaims, shortfall, breakdown } from '../src/core/claims.js';
 import { refreshQueue } from '../src/core/refresh.js';
@@ -105,6 +106,55 @@ test('a missing or extra PDF in a backup cannot be restored', pdfTest, async () 
     () => restoreBackup(copy.folder, root, copy.checksum, archive),
     /missing or changed/,
   );
+});
+test('a backup cannot silently omit a managed directory or file with different casing', () => {
+  for (const name of [
+    'Raw',
+    'Master',
+    'Reports',
+    'Household-Backups',
+    'Workspace.json',
+    'Parsed.json',
+  ]) {
+    const { root, archive, save } = fixture();
+    save(a, statement());
+    const target = path.join(archive.data, name);
+    if (name === 'Raw') {
+      const intermediate = path.join(archive.data, 'temporary');
+      fs.renameSync(archive.raw, intermediate);
+      fs.renameSync(intermediate, target);
+    } else if (name.endsWith('.json')) {
+      fs.writeFileSync(target, JSON.stringify({ schemaVersion: 1, followUps: {}, savedViews: [] }));
+    } else {
+      fs.mkdirSync(target);
+    }
+    assert.throws(() => checkIntegrity(archive), /Unexpected archive name/);
+    assert.throws(() => createBackup(root, archive), /Unexpected archive name/);
+    assert.equal(fs.existsSync(path.join(archive.data, 'last-backup.json')), false);
+    assert.deepEqual(fs.readdirSync(root), ['live']);
+  }
+});
+test('legacy resume checks recorded hashes before accepting any part of a selection', () => {
+  const { dir, save } = fixture();
+  const files = [a, b].map((filename, i) => ({
+    filename,
+    href: `https://membersworld.bupaglobal.com/api/sitecore/Plan/DownloadFile?fileId=${i}`,
+  }));
+  save(a, statement());
+  save(b, statement({ paid: '65.00' }));
+  const current = path.join(dir, 'current.json');
+  const hashes = Object.fromEntries(
+    [a, b].map((name) => [name, documentHash(path.join(dir, name))]),
+  );
+  fs.writeFileSync(current, JSON.stringify({ schemaVersion: 1, files: [a, b], hashes }));
+  const options = { now: Date.now() + 1000 };
+  save(b, statement({ paid: '45.00' }));
+  const progress = downloadProgress(dir, files, options);
+  for (const file of files) assert.equal(progress.reuse(file), null);
+  assert.equal(fs.existsSync(path.join(dir, 'download-progress.json')), false);
+  save(b, statement({ paid: '65.00' }));
+  const valid = downloadProgress(dir, files, options);
+  for (const file of files) assert.equal(valid.reuse(file), file.filename);
 });
 test('timestamps, filenames and input order never break an assessment tie', pdfTest, async () => {
   const { dir, archive, save, select, run } = fixture();

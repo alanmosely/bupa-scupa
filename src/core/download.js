@@ -5,6 +5,8 @@ import {
   validatePortalResponse,
   validatePdf,
   describeDownload,
+  isMaintenanceHtml,
+  maintenanceError,
 } from './safety.js';
 /**
  * Validate both transports before any response can enter the PDF archive.
@@ -25,6 +27,7 @@ export async function downloadPdf(page, context, href, options = {}) {
       validatePdf(body);
       return null;
     } catch {
+      if (isMaintenanceHtml(body.subarray(0, 65536).toString())) throw maintenanceError();
       onInvalid({ transport, ...details });
     }
     // Some login responses carry an incorrect or missing Content-Type.

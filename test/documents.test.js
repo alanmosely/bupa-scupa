@@ -76,6 +76,35 @@ test(
 );
 
 test(
+  'claim details and document review reject a replaced PDF even before the drawer opens',
+  { skip: !pdfAvailable },
+  () => {
+    const name = 'statement_1_demo.pdf';
+    const original = path.join(directory, name);
+    const hashes = { [path.basename(scan)]: documentHash(scan), [name]: documentHash(original) };
+    fs.writeFileSync(
+      current,
+      JSON.stringify({ schemaVersion: 1, files: Object.keys(hashes), hashes }),
+    );
+    service.reparse();
+    fs.writeFileSync(scan, syntheticPdf(statement({ ref: OTHER })));
+    const details = service.claimDetails({ claimRef: REF });
+    assert.deepEqual(
+      details.documents.map((item) => item.name),
+      [name],
+    );
+    assert.match(details.documentError, /checksum has changed/);
+    assert.equal(service.claimDocumentPath({ claimRef: REF, ...details.documents[0] }), original);
+    const replacement = { file, sha256: documentHash(scan) };
+    assert.throws(() => service.reviewedDocumentPath(replacement), /checksum has changed/);
+    assert.throws(
+      () => service.claimDocumentPath({ claimRef: REF, ...replacement }),
+      /checksum has changed/,
+    );
+  },
+);
+
+test(
   'provider statement-shaped PDFs need review, including invoice headings and cached text',
   { skip: !pdfAvailable },
   () => {

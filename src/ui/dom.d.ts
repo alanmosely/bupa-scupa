@@ -127,6 +127,7 @@ interface UiElements {
   'date-to': HTMLInputElement;
   'sort-by': HTMLSelectElement;
   'sort-direction': HTMLButtonElement;
+  'clear-month': HTMLButtonElement;
   'clear-filters': HTMLButtonElement;
   'more-filters': HTMLButtonElement;
   'advanced-filters': HTMLElement;

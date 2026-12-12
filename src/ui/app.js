@@ -34,6 +34,7 @@ $('seen-changes').onclick = async () => {
   }
 };
 let activeFocus = '';
+let receivedMonth = '';
 let pendingRefs = new Set();
 let selectedClaim = '';
 let displayedDetails;
@@ -187,6 +188,8 @@ function renderViewControls() {
   $('advanced-count').textContent = String(advancedCount);
   $('advanced-count').hidden = advancedCount === 0;
   const summary = activeFocus ? [focusLabels[activeFocus]] : [];
+  $('clear-month').hidden = !query.receivedMonth;
+  if (query.receivedMonth) summary.push('Received ' + query.receivedMonth);
   if (query.provider) summary.push(query.provider);
   if (query.from || query.to) {
     const basis = $('date-field').selectedOptions[0].textContent?.replace(' date', '') || 'Date';
@@ -195,7 +198,12 @@ function renderViewControls() {
     );
   }
   const hasFilters = Boolean(
-    activeFocus || query.search || query.member || query.status || advancedCount,
+    activeFocus ||
+    query.receivedMonth ||
+    query.search ||
+    query.member ||
+    query.status ||
+    advancedCount,
   );
   const hasSort = query.sort !== 'received_date' || query.direction !== 'desc';
   $('filter-summary').hidden = !hasFilters && !hasSort;
@@ -279,6 +287,7 @@ function render() {
 function currentQuery() {
   return {
     focus: activeFocus,
+    ...(receivedMonth ? { receivedMonth } : {}),
     search: $('search').value,
     member: $('member').value,
     status: $('status').value,
@@ -293,6 +302,7 @@ function currentQuery() {
 }
 function applyQuery(query = {}) {
   activeFocus = query.focus || '';
+  receivedMonth = query.receivedMonth || '';
   $('search').value = query.search || '';
   selectFilter('member', query.member || '');
   $('status').value = query.status || '';
@@ -518,7 +528,7 @@ async function openClaim(claimRef) {
       };
       $('detail-documents').append(button);
     }
-    if (!details.documents.length) {
+    if (!details.documents.length && !details.documentError) {
       const empty = document.createElement('p');
       empty.textContent = 'No current PDFs are saved for this claim yet.';
       $('detail-documents').append(empty);
@@ -793,6 +803,7 @@ $('attention-tab').onclick = () => {
   $('remove-view').hidden = true;
   renderRows();
 };
+$('clear-month').onclick = () => drillDown({ ...currentQuery(), receivedMonth: '' });
 $('clear-filters').onclick = () => {
   $('saved-view').value = '';
   $('remove-view').hidden = true;

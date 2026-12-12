@@ -199,12 +199,86 @@ test(
 );
 
 test(
+  'undated replacement clears the payment date in the master, change report and history',
+  { skip: !available },
+  () => {
+    const root = fixture();
+    pdf(root, 'first', REF, statement());
+    assert.equal(parse(root).result.added, 1);
+    const dir = path.join(root, 'raw', 'first', REF);
+    const next = 'statement_2_demo.pdf';
+    fs.writeFileSync(
+      path.join(dir, next),
+      syntheticPdf(statement({ paid: '40.00' }).replace(/Payment date:[^\n]+\n/, '')),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'current.json'),
+      JSON.stringify({ schemaVersion: 1, files: [next] }),
+    );
+    const result = parse(root);
+    assert.equal(result.result.reviewRequired, 0);
+    const [change] = result.result.changes.updated;
+    assert.deepEqual(
+      change.diffs.find((diff) => diff.field === 'payment_date'),
+      {
+        field: 'payment_date',
+        from: '2000-01-02',
+        to: '',
+      },
+    );
+    const [row] = parseCsv(fs.readFileSync(path.join(root, 'master', 'claims.csv'), 'utf8'));
+    assert.equal(row.paid, '40.0');
+    assert.equal(row.payment_date, '');
+    assert.equal(parse(root).result.updated, 0);
+    const history = JSON.parse(fs.readFileSync(path.join(root, 'master', 'history.json'), 'utf8'));
+    assert.deepEqual(
+      history.events.map((event) => [event.paid, event.payment_date]),
+      [
+        ['80.0', '2000-01-02'],
+        ['40.0', ''],
+      ],
+    );
+  },
+);
+
+test(
+  'a labelled single amount is valid but an ambiguous row cannot overwrite a payment',
+  { skip: !available },
+  () => {
+    const root = fixture();
+    const single = statement()
+      .replace('01/01/2000', 'Treatment date    Benefit or deduction    Amount (GBP)\n01/01/2000')
+      .replace('£100.00    £80.00', '£100.00');
+    pdf(root, 'first', REF, single);
+    const saved = parse(root);
+    assert.equal(saved.result.reviewRequired, 0);
+    const [row] = saved.result.changes.added;
+    assert.equal(row.claimed, '100.0');
+    assert.equal(row.paid, '80.0');
+    const master = path.join(root, 'master', 'claims.csv');
+    const before = fs.readFileSync(master);
+    pdf(root, 'first', REF, statement().replace('£100.00', '       '));
+    const deferred = parse(root);
+    assert.equal(deferred.result.reviewRequired, 1);
+    assert.equal(deferred.result.updated, 0);
+    assert.deepEqual(fs.readFileSync(master), before);
+  },
+);
+
+test(
   'malformed claimed cells and conversion summaries defer only the affected claim',
   { skip: !available },
   () => {
     const texts = [
       statement({ date: '31/02/2000' }),
       statement().replace('01/01/2000', '30/02/2000'),
+      statement().replace('£100.00', '       '),
+      ...['02/ 01/2000', 'O2/01/2000', ''].map((date) =>
+        statement({ claimed: '80.00' }).replace(
+          'Total payment',
+          date + '    Non Payable Item    £20.00\nTotal payment',
+        ),
+      ),
       statement().replace(
         'Total payment',
         '01/01/20000    Dental treatment    £25.00    £20.00\nTotal payment',

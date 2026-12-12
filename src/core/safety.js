@@ -165,6 +165,28 @@ export function verifyMemberRefs(target, refs, byMember) {
   return Boolean(known?.size);
 }
 
+// Recognise a specific outage notice, never general "update" text on a login page.
+export const maintenanceHeading = /^\s*we(?:['’]re|\s+are)\s+updating\s+membersworld[.!]?\s*$/i;
+export function isMaintenanceHtml(html) {
+  for (const [, heading] of html.matchAll(/<h[1-3]\b[^>]*>([\s\S]{0,512}?)<\/h[1-3]\s*>/gi)) {
+    const text = heading
+      .replace(/<[^>]*>/g, '')
+      .replace(/&(?:apos|rsquo|#39|#8217|#x27|#x2019);/gi, "'")
+      .replace(/&nbsp;/gi, ' ');
+    if (maintenanceHeading.test(text)) return true;
+  }
+  return false;
+}
+export function maintenanceError() {
+  return Object.assign(
+    new ScupaError(
+      'BUPA_MAINTENANCE',
+      'MembersWorld is being updated. Try syncing again when Bupa is back online. Your saved claims and PDFs have been kept.',
+    ),
+    { retryable: false },
+  );
+}
+
 /**
  * Interpret HTTP failures without exposing portal URLs, response text or cookies.
  * @param {{status: number, url: string, loginPage?: boolean, retryAfter?: string | null}} response

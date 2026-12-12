@@ -380,12 +380,29 @@ try {
   await page.locator('#priorities button').last().click();
   assert.equal(await page.locator('#claims tr').count(), 2);
   await page.locator('#show-all').click();
+  await page.locator('#more-filters').click();
+  await page.locator('#date-field').selectOption('payment_date');
+  await page.locator('#date-from').fill('2026-10-08');
+  await page.locator('#date-to').fill('2026-10-08');
+  await page.locator('#more-filters').click();
+  assert.equal(await page.locator('#claims tr').count(), 5);
   await page.locator('#breakdowns summary').click();
   await page.locator('#breakdown-body button').first().waitFor();
   assert.equal(await page.locator('#breakdown-body tr').count(), 2);
   await page.locator('#group-by').selectOption('month');
   await page.locator('#breakdown-body button').filter({ hasText: '2026-09' }).click();
-  assert.equal(await page.locator('#date-to').inputValue(), '2026-09-30');
+  assert.equal(await page.locator('#date-field').inputValue(), 'payment_date');
+  assert.equal(await page.locator('#date-from').inputValue(), '2026-10-08');
+  assert.equal(await page.locator('#date-to').inputValue(), '2026-10-08');
+  assert.match(await page.locator('#active-filters').textContent(), /Received 2026-09.*Payment/);
+  assert.deepEqual(await page.locator('#claims .claim-link').allTextContents(), [
+    rows[5].claim_ref,
+    rows[3].claim_ref,
+  ]);
+  await page.locator('#clear-month').click();
+  assert.equal(await page.locator('#claims tr').count(), 5);
+  assert.equal(await page.locator('#clear-month').isVisible(), false);
+  assert.equal(await page.locator('#date-field').inputValue(), 'payment_date');
   await page.locator('#show-all').click();
   const destination = fs.mkdtempSync(path.resolve('.cache/smoke/verified-'));
   await app.evaluate(({ dialog }, parent) => {

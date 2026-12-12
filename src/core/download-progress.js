@@ -103,11 +103,14 @@ export function downloadProgress(directory, files, options = {}) {
           legacy = files.map((file, index) => {
             const name = matches[index][0];
             const body = readPdf(name);
+            const sha256 = hash(body);
+            if (saved.hashes !== undefined && saved.hashes?.[name] !== sha256)
+              throw new Error('Saved PDF does not match its recorded checksum.');
             return {
               source: source(file),
               filename: file.filename,
               file: name,
-              sha256: hash(body),
+              sha256,
               bytes: body.length,
               downloadedAt: stat.mtime.toISOString(),
             };

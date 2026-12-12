@@ -1,5 +1,33 @@
 # Validation
 
+## Version 0.4.1 candidate — 12 December 2026
+
+The Windows 11 x64 build (26300) passed 182 tests twice with PDF extraction
+and FFmpeg source checks required. Both runs had zero skips. The clean npm
+install reported no vulnerabilities. Source privacy checks, lint, types and
+formatting passed.
+
+- Synthetic statements exercised missing claimed amounts, damaged treatment
+  dates, labelled single-column tables, adjusted invoices and undated
+  reassessments. The tests checked preservation of known payments, unknown
+  amounts on new claims, and agreement between the master and history.
+- Document checks covered a replacement PDF present before opening a claim,
+  access to an unaffected PDF, and a mismatched hash during legacy resume.
+  A differently capitalised managed archive name blocked backup.
+- Desktop checks covered a month within a payment date filter and clearing
+  that month independently. The packaged app showed the first 100 of 10,000
+  prepared claims in 416 ms in one run. The packaged agent passed the
+  contract checks, 128 concurrent startup commands and cancellation before
+  sync. Cancelling a local recheck preserved the PDFs.
+- The intercepted portal recognised the maintenance notice on HTTP 200 and
+  503 pages. Other simulations covered login recovery, rate limits, member
+  confirmation, refusal, zero-claim members and interrupted downloads.
+
+All archives and portal responses for this pass were synthetic. The binaries
+are unsigned. No trusted signing identity or fresh Windows installation was
+available. Live login, household confirmation and comparison with original
+statements remain outstanding.
+
 ## Version 0.4.0 release — 12 December 2026
 
 [Version 0.4.0](https://github.com/alanmosely/bupa-scupa/releases/tag/v0.4.0)

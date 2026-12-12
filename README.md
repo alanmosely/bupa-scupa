@@ -36,6 +36,12 @@ additional sorting. You can also sort with the column headings. The **Views** me
 lets you save and reuse these settings for this archive.
 **Export shown claims** exports the current results in the same order.
 
+## 0.4.1 maintenance candidate
+
+The [0.4.1 upgrade notes](docs/RELEASE_NOTES_0.4.1.md) cover statement
+validation, PDF checks, backups, filtering and recovery. The published
+downloads below are for 0.4.0.
+
 ## What's new in 0.4.0
 
 [Download the 0.4.0 EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-x64.exe),

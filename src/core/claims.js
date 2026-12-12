@@ -3,7 +3,7 @@ import { CLAIM_STATUS } from './model.js';
 import { ScupaError } from './errors.js';
 
 /** @typedef {{notes: string, chasedOn: string, followUpOn: string, pinned: boolean, reviewed: boolean, assessmentKey?: string}} FollowUp */
-/** @typedef {{focus?:string, search?: string, member?: string, status?: string, provider?: string, from?: string, to?: string, dateField?: string, sort?: string, direction?: string, view?: string}} ClaimQuery */
+/** @typedef {{focus?:string, search?: string, member?: string, status?: string, provider?: string, receivedMonth?: string, from?: string, to?: string, dateField?: string, sort?: string, direction?: string, view?: string}} ClaimQuery */
 export const DATE_FIELDS = ['received_date', 'treatment_date', 'payment_date'];
 export const SORT_FIELDS = [...DATE_FIELDS, 'member', 'provider', 'claimed', 'paid', 'status'];
 const statuses = {
@@ -42,6 +42,7 @@ export function validateQuery(query = {}) {
     'member',
     'status',
     'provider',
+    'receivedMonth',
     'from',
     'to',
     'dateField',
@@ -56,6 +57,7 @@ export function validateQuery(query = {}) {
     Object.entries(query).some(
       ([key, value]) => !text.includes(key) || typeof value !== 'string' || value.length > 500,
     ) ||
+    (query.receivedMonth && !validDate(query.receivedMonth + '-01')) ||
     !validDate(query.from || '') ||
     !validDate(query.to || '') ||
     (query.from && query.to && query.from > query.to) ||
@@ -155,8 +157,10 @@ export function shortfall(row, pending = false) {
 }
 export function matchesFocus(focus, row, follow, pending, today) {
   switch (focus) {
-    case 'payment':
-      return minorUnits(row.paid) > 0;
+    case 'payment': {
+      const paid = minorUnits(row.paid);
+      return Number.isSafeInteger(paid) && paid !== 0;
+    }
     case 'due':
       return Boolean(follow?.followUpOn && follow.followUpOn <= today);
     case 'ageing':
@@ -224,6 +228,7 @@ export function queryClaims(rows, query = {}, followUps = {}, members = {}, pend
         (!query.member || row.member === query.member) &&
         (!query.provider || row.provider === query.provider) &&
         (!query.status || row.status === statuses[query.status]) &&
+        (!query.receivedMonth || row.received_date?.slice(0, 7) === query.receivedMonth) &&
         (!query.from || (row[dateField] && row[dateField] >= query.from)) &&
         (!query.to || (row[dateField] && row[dateField] <= query.to)) &&
         (!search ||

@@ -100,10 +100,57 @@ test('date basis, missing dates, member search, provider and sort share one quer
   for (const query of [
     { from: '2000-02-30' },
     { from: '2000-03-01', to: '2000-01-01' },
+    { receivedMonth: '2000-13' },
+    { receivedMonth: '2000-02-01' },
     { sort: '__proto__' },
     { file: '../master.csv' },
   ])
     assert.throws(() => validateQuery(query));
+});
+test('received month narrows the selected date range in saved views and CSV exports', () => {
+  const query = {
+    receivedMonth: '2000-01',
+    dateField: 'payment_date',
+    from: '2000-01-03',
+    to: '2000-01-03',
+  };
+  const outside = row({ claim_ref: 'CL000101000099', payment_date: '2000-01-04' });
+  assert.deepEqual(queryClaims([...rows, outside], query), [rows[0]]);
+  assert.deepEqual(queryClaims(rows, { ...query, dateField: 'received_date' }), []);
+  const release = service.acquireLock();
+  try {
+    const view = service
+      .saveClaimView({ name: 'January receipts', query })
+      .workspace.savedViews.at(-1);
+    const saved = service.snapshot().workspace.savedViews.find((entry) => entry.id === view.id);
+    assert.deepEqual(saved.query, query);
+    const file = path.join(path.dirname(util.DATA), path.basename(util.DATA) + '-month.csv');
+    assert.equal(service.exportCsv(file, saved.query).rows, 1);
+    assert.deepEqual(parseCsv(fs.readFileSync(file, 'utf8')), [rows[0]]);
+    service.removeClaimView({ id: view.id });
+  } finally {
+    release();
+  }
+});
+test('payment drill-down keeps negative corrections and excludes zero and missing payments', () => {
+  const correction = row({ claim_ref: OTHER, paid: '-20.0' });
+  const records = [rows[0], correction, row({ paid: '0.0' }), row({ paid: '' })];
+  assert.deepEqual(queryClaims(records, { focus: 'payment', sort: 'paid' }), [rows[0], correction]);
+});
+test('spreadsheet export preserves signed amounts and neutralises formula-like text', () => {
+  const [correction, unsafe] = parseCsv(
+    service.spreadsheetCsv([
+      row({ claimed: '-30.25', paid: '-20.0', invoice: '-123', provider: '=1+2' }),
+      row({ claimed: '-1+2', paid: '  -10.00', notes: '\t@SUM(1)' }),
+    ]),
+  );
+  assert.equal(correction.claimed, '-30.25');
+  assert.equal(correction.paid, '-20.0');
+  assert.equal(correction.invoice, "'-123");
+  assert.equal(correction.provider, "'=1+2");
+  assert.equal(unsafe.claimed, "'-1+2");
+  assert.equal(unsafe.paid, "'  -10.00");
+  assert.equal(unsafe.notes, "'\t@SUM(1)");
 });
 test('attention distinguishes assessment review, age, due dates and reassessments', () => {
   const pending = row({ status: CLAIM_STATUS.awaiting });

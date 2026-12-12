@@ -5,7 +5,10 @@ import { parseMoney, fmtMoney, minorUnits, addUnits } from './money.js';
 const AMOUNT_CELL = /^-?[£€]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/;
 // Detect date-shaped rows before requiring an exact calendar date. A typo
 // in one row must not leave a plausible subtotal from the other rows.
-const DATED_ROW = /^\s*\d+[/.-]\d+[/.-]\d+/;
+const DATED_ROW = /^\s*\d+\s*[/.-]\s*\d+\s*[/.-]\s*\d+/;
+const ORPHAN_AMOUNT = /(?:^|\s{2,})(?:[£€]\s*)?\d[\d,]*\.\d{2}\s*$/;
+const SINGLE_AMOUNT_HEADER =
+  /^\s*Treatment\s+date\s+Benefit\s+or\s+deduction\s+(?:Amount(?:\s+claimed)?|Claimed)(?:\s*\((?:GBP|EUR)\))?\s*$/i;
 const GROSS_HEADING = /\bAmount\s+excl\./i;
 const compactAmount = (value) => value.replace(/([£€])[ \t]+(?=\d)/g, '$1');
 const DUP_WORDING =
@@ -230,7 +233,7 @@ export function parseStatementText(rawText, member) {
   });
 }
 
-function currentAssessment(segment, errors) {
+function currentAssessment(segment, errors, previousInvoices) {
   const invoiceMarks = [...segment.matchAll(/For\s+treatment\s+at\s+/gi)];
   const prefix = segment.slice(0, invoiceMarks[0]?.index);
   const prefixAdjustments = [...prefix.matchAll(ADJUSTMENT_TOTAL)];
@@ -273,6 +276,8 @@ function currentAssessment(segment, errors) {
       !findTotalLine(nextBlock)
     ) {
       missingAssessment = true;
+    } else {
+      previousInvoices.set(next[2].replace(/\s+/g, ' ').trim(), block);
     }
   }
   if (missingAssessment)
@@ -352,12 +357,12 @@ function combineInvoices(invoices, errors = []) {
   };
 }
 
-function parseClaimSegment(seg, ref, member, fullText, nClaims) {
+function parseClaimSegment(seg, ref, member, fullText, nClaims, previousInvoices = new Map()) {
   const warnings = [];
   /** @type {Array<{code: string, message: string}>} */
   const errors = [];
   const adjustment = /Total\s+adjustment\s+payment\s+made\b/i.test(seg);
-  const assessment = adjustment ? currentAssessment(seg, errors) : seg;
+  const assessment = adjustment ? currentAssessment(seg, errors, previousInvoices) : seg;
   // A claim can contain several separately assessed invoices. Split only at
   // explicit provider/invoice boundaries; repeated totals within one invoice
   // remain ambiguous and must never be silently added together.
@@ -370,6 +375,7 @@ function parseClaimSegment(seg, ref, member, fullText, nClaims) {
         member,
         fullText,
         Math.max(nClaims, 2),
+        previousInvoices,
       ),
     );
     const prefix = assessment.slice(0, invoiceMarks[0].index);
@@ -392,10 +398,38 @@ function parseClaimSegment(seg, ref, member, fullText, nClaims) {
   const grossHeading = GROSS_HEADING.exec(assessment);
   const netAmountTable =
     grossHeading && /tax\s*\/\s*discount/i.test(assessment.slice(grossHeading.index));
+  const provM = INVOICE_HEADING.exec(assessment.slice(invoiceMarks[0]?.index ?? assessment.length));
+  const provider = provM ? provM[1].replace(/\s+/g, ' ').trim() : '';
+  const invoice = provM ? provM[2].replace(/\s+/g, ' ').trim() : '';
+  if (!provM) warnings.push('provider line not found');
+  const previous = previousInvoices.get(invoice);
+  // An adjustment can repeat a previous invoice with just its claimed column.
+  // Only accept a line that matches the earlier date, benefit and claimed amount.
+  const previousRows = new Set();
+  for (const line of previous?.split(/\r?\n/) || []) {
+    const cells = line.trim().split(/\s{2,}/);
+    if (
+      DATED_ROW.test(line) &&
+      cells.length >= 4 &&
+      AMOUNT_CELL.test(compactAmount(cells.at(-1)))
+    ) {
+      cells.pop();
+      previousRows.add(cells.join(' '));
+    }
+  }
+  let singleAmount = false;
+  let inTable = !invoiceMarks.length;
   const benefit = [];
   for (const line of assessment.split(/\r?\n/)) {
-    // A dated row that does not fit the table must not disappear from the claim.
-    if (!DATED_ROW.test(line)) continue;
+    if (/^\s*For\s+treatment\s+at\b/i.test(line)) inTable = true;
+    if (/^\s*Treatment\s+date\s+Benefit\s+or\s+deduction\b/i.test(line)) {
+      singleAmount = SINGLE_AMOUNT_HEADER.test(line);
+      inTable = true;
+    }
+    if (/^\s*Total\s+payment\s+made\s+to\b/i.test(line)) inTable = false;
+    // A missing or damaged date must not silently remove a positive charge.
+    // Undated deductions may have negative amounts and are not benefit rows.
+    if (!DATED_ROW.test(line) && !(inTable && ORPHAN_AMOUNT.test(line))) continue;
     const cells = line.trim().split(/\s{2,}/);
     const amountCells = [];
     while (cells.length > 1 && AMOUNT_CELL.test(compactAmount(cells[cells.length - 1]))) {
@@ -436,6 +470,28 @@ function parseClaimSegment(seg, ref, member, fullText, nClaims) {
     const date = ddmmyyyyToIso(cells.shift());
     const desc = cells.join(' ').trim();
     const nonPayable = /non ?payable item/i.test(desc);
+    // A blank claimed cell collapses into the spacing before the paid cell.
+    // The remaining figure alone cannot establish a full payment.
+    if (
+      !converted &&
+      !netAmountTable &&
+      (singleAmount
+        ? amounts.length !== 1
+        : amounts.length === 1 &&
+          !nonPayable &&
+          !previousRows.has(
+            line
+              .trim()
+              .split(/\s{2,}/)
+              .join(' '),
+          ))
+    ) {
+      errors.push({
+        code: 'UNPARSED_BENEFIT',
+        message: 'ambiguous claimed amount in a benefit row — review manually',
+      });
+      continue;
+    }
     const claimed = converted
       ? amounts[amounts.length - 2]
       : nonPayable || netAmountTable
@@ -448,11 +504,6 @@ function parseClaimSegment(seg, ref, member, fullText, nClaims) {
       code: 'MISSING_BENEFITS',
       message: 'no benefit lines parsed — refusing zero-value assessment',
     });
-
-  const provM = INVOICE_HEADING.exec(assessment.slice(invoiceMarks[0]?.index ?? assessment.length));
-  const provider = provM ? provM[1].replace(/\s+/g, ' ').trim() : '';
-  const invoice = provM ? provM[2].replace(/\s+/g, ' ').trim() : '';
-  if (!provM) warnings.push('provider line not found');
 
   const totalText = !adjustment && nClaims === 1 ? fullText : assessment;
   const totalMatches = totalText.match(/Total\s+payment\s+made\s+to/gi) || [];

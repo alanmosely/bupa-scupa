@@ -17,6 +17,7 @@ function readMetadata(file) {
   }
 }
 
+/** @param {string} directory @param {boolean|string} [verify] Verify all bytes or one selected filename. */
 export function currentClaimFiles(directory, verify = false) {
   if (fs.lstatSync(directory).isSymbolicLink())
     throw new Error('Linked archive directories are not supported.');
@@ -49,8 +50,10 @@ export function currentClaimFiles(directory, verify = false) {
       current.files.some(
         (file) =>
           !Object.hasOwn(hashes, file) ||
+          typeof hashes[file] !== 'string' ||
           !/^[a-f0-9]{64}$/.test(hashes[file]) ||
-          (verify && documentHash(path.join(directory, file)) !== hashes[file]),
+          ((verify === true || verify === file) &&
+            documentHash(path.join(directory, file)) !== hashes[file]),
       )
     )
       throw new Error(
@@ -122,7 +125,7 @@ export function resolveClaimPdf(file, historical = false) {
     if (fs.lstatSync(absolute).isSymbolicLink())
       throw new ScupaError('INVALID_INPUT', 'Linked archive documents are not supported.');
   }
-  if (!historical && !currentClaimFiles(path.dirname(absolute)).includes(parts[2]))
+  if (!historical && !currentClaimFiles(path.dirname(absolute), parts[2]).includes(parts[2]))
     throw new ScupaError('INVALID_INPUT', 'This PDF is no longer current. Recheck saved PDFs.');
   return absolute;
 }

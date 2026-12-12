@@ -1,4 +1,4 @@
-import { breakdown, localToday, matchesFocus, focusLabels } from '../core/claims.js';
+import { breakdown, localToday, matchesFocus, focusLabels, validDate } from '../core/claims.js';
 import { fmtMoney } from '../core/money.js';
 
 function element(tag, text) {
@@ -140,20 +140,11 @@ export function renderBreakdown(target, rows, groupBy, data, amount, select) {
   for (const group of groups) {
     const { key } = group;
     const label = groupBy === 'member' ? data.members[key]?.displayName : key;
-    const query = { [groupBy]: key };
-    if (groupBy === 'month') {
-      delete query.month;
-      const end = new Date(Date.parse(key + '-01') + 32 * 86400000);
-      if (key && Number.isFinite(end.getTime())) {
-        end.setUTCDate(0);
-        query.from = key + '-01';
-        query.to = end.toISOString().slice(0, 10);
-        query.dateField = 'received_date';
-      }
-    }
+    // A received month narrows the current result, including any other date range.
+    const query = groupBy === 'month' ? { receivedMonth: key } : { [groupBy]: key };
     const tr = document.createElement('tr');
     const name = document.createElement('td');
-    if (label && (groupBy !== 'month' || typeof query.to === 'string'))
+    if (label && (groupBy !== 'month' || validDate(key + '-01')))
       name.append(button(label, () => select(query)));
     else name.textContent = 'Unlisted';
     tr.append(

@@ -97,7 +97,7 @@ export async function fetchHousehold({
     });
     await retry(() => openPortalPage(page, ORIGIN + '/my-claims'), { signal, onRetry }).catch(
       (error) => {
-        if (error.code === 'BUPA_RATE_LIMITED' || error.code === 'BUPA_REQUEST_FAILED') throw error;
+        if (error instanceof ScupaError && error.code !== 'SESSION_EXPIRED') throw error;
       },
     );
     await waitForLogin(page, signal, onRetry);

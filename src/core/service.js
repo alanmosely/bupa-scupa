@@ -424,7 +424,8 @@ export function spreadsheetCsv(rows) {
     Object.fromEntries(
       HEADERS.map((h) => {
         let value = String(row[h] ?? '');
-        if (/^[\s\x00-\x1f]*[=+\-@]/.test(value)) value = "'" + value;
+        const amount = (h === 'claimed' || h === 'paid') && Number.isSafeInteger(minorUnits(value));
+        if (!amount && /^[\s\x00-\x1f]*[=+\-@]/.test(value)) value = "'" + value;
         return [h, value];
       }),
     ),
@@ -502,7 +503,12 @@ export function claimDetails({ claimRef }) {
     if (fs.existsSync(directory)) {
       for (const name of currentClaimFiles(directory)) {
         const file = `${row.member}/${claimRef}/${name}`;
-        files.set(file, documentHash(resolveClaimPdf(file)));
+        try {
+          files.set(file, documentHash(resolveClaimPdf(file)));
+        } catch (error) {
+          // A changed PDF must not hide the other verified documents.
+          documentError = error.message;
+        }
       }
     }
   } catch (error) {

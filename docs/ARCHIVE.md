@@ -50,6 +50,10 @@ completed before another PDF in the same claim failed. Each claim's private
 sizes and completion times; no authenticated URLs or login data are saved.
 The progress message says when a saved PDF is reused.
 
+If SCUPA recognises the MembersWorld maintenance notice, sync stops and keeps
+your saved claims and downloaded PDFs. Wait until MembersWorld is back online
+before starting another sync. Signing in again will not clear an outage.
+
 If Bupa signs you out during a download, sign in again in the same browser.
 SCUPA rechecks the member and remaining claims, then fetches fresh document
 links. If a claim disappears, its received date changes or its document list
@@ -64,6 +68,11 @@ completed claims from older versions can also resume when their entire
 incomplete older download are downloaded again. **Refresh all claims** always
 downloads every selected PDF. A download checkpoint never approves an assessment;
 the usual document reviews and parsing checks still apply.
+
+SCUPA sends an assessment to review if a benefit row has a damaged date or
+the extracted figures cannot distinguish the amount claimed from the amount
+paid. A replacement assessment without a payment date leaves that date blank.
+The previous date remains in the change history.
 
 For legacy folders without a current selection, SCUPA considers all available
 statement revisions. If two current assessments disagree and the payment dates
@@ -119,8 +128,13 @@ are successfully rechecked or synced.
 ## Browsing and following up
 
 The dashboard shows household totals. Select a total to replace the active
-filters. **Claim breakdown** groups the current results by member, month received
-or provider. Select a group to filter the list. **Possible shortfall** includes
+filters. **Total paid** includes negative corrections. Selecting it shows
+nonzero payments of either sign. The CSV keeps signed amounts numeric.
+**Claim breakdown** groups the current results by member, month received
+or provider. Selecting a month narrows the current results and keeps the
+original date range, including treatment or payment dates. Use **Clear received
+month** to remove only that constraint. Saved views and CSV exports use both
+filters. **Possible shortfall** includes
 positive differences on partially paid or rejected claims with comparable
 currencies and no pending import. Check your invoice before treating any
 difference as an outstanding balance. Exports include all matching rows even
@@ -138,8 +152,11 @@ document selection.
 Select a claim row or its reference to open claim details. This shows assessment
 dates, invoice number, payment recipient, benefit category and archive notes. The
 document buttons open the current statements and supporting PDFs in your usual
-PDF viewer. These buttons do not confirm an assessment or change classifications;
-document reviews still take place in Archive help. Historical revisions remain in
+PDF viewer. If a current file differs from its recorded SHA-256, SCUPA blocks
+that file and shows a warning. Other verified documents remain available.
+Older PDFs without a recorded hash cannot be checked against their original
+download. Opening a PDF leaves its classification unchanged. Review documents
+in Archive help. Historical revisions remain in
 the archive.
 
 **Needs attention** shows awaiting statements with their age, rejected and partially
@@ -275,17 +292,30 @@ failures and malformed text statements cannot be bypassed with this action.
    it `archive`. The original archive stays selected. Use **Choose another
    archive** to open the restored folder. Never work directly in the backup.
 
+If a managed file or folder has different capitalisation, such as `Raw` in
+place of `raw`, SCUPA stops the backup and reports the expected name. Keep
+a private copy of the entire folder before correcting its name. If both names
+exist, never overwrite or combine them. Resolve the conflicting copies first.
+
 If verification fails, preserve both copies and inspect the reported problem.
 An interrupted operation may leave an incomplete private folder. A missing
 receipt means SCUPA cannot confirm a previous backup from this location.
 
-## Restore a master backup
+## Recover an earlier master
 
-1. Close SCUPA. Do not edit the master while a sync is running.
-2. Copy the current `master/claims.csv` to a safe location.
-3. Copy a chosen file from `master/backups/` to `master/claims.csv`.
+The CSV files in `master/backups/` are for comparison. Replacing just
+`master/claims.csv` can leave newer entries in `master/history.json` or an
+incompatible `master/claims.csv.pending-report.json` journal.
 
-Original PDFs are never automatically deleted.
+1. Close SCUPA and preserve the **entire current archive** in a private location,
+   including the PDFs, history, workspace and any pending report.
+2. Follow [Verify and restore a complete backup](#verify-and-restore-a-complete-backup)
+   to restore a consistent snapshot into a separate folder.
+3. Open the restored folder and check its integrity, claim totals and timelines
+   before using it. Retain the original for any changes since the backup.
+
+If you only have a CSV backup, keep it for comparison and leave the original
+archive intact. A CSV alone cannot reconstruct the history or the documents.
 
 ## Recover an interrupted run
 

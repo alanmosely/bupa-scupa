@@ -25,6 +25,7 @@ function fixture(
     historicalForeign = false,
     recoveryChange = '',
     navigationFailure = null,
+    maintenanceAt = '',
   } = {},
 ) {
   saveConfig({
@@ -81,7 +82,13 @@ function fixture(
   const page = {
     url: () => url,
     isClosed: () => false,
-    locator: () => ({ count: async () => Number(loginPage) }),
+    locator: (selector, options) => ({
+      count: async () => {
+        if (selector === 'input[type="password"]') return Number(loginPage);
+        const show = maintenanceAt === 'initial' || (maintenanceAt === 'recovery' && signIns);
+        return Number(Boolean(show && options.hasText.test('We’re updating MembersWorld.')));
+      },
+    }),
     async goto(destination) {
       const target = new URL(destination);
       selected = target.searchParams.get('memberid') || 'holder';
@@ -118,6 +125,12 @@ function fixture(
     async evaluate(_fn, argument) {
       if (typeof argument === 'string' && argument.startsWith('/api/')) {
         if (argument.includes('GetAllClaimsActivity')) {
+          if (maintenanceAt === 'claims')
+            return {
+              status: 200,
+              url: BUPA_ORIGIN + argument,
+              html: '<h1>We&#39;re updating <b>MembersWorld</b>.</h1><p>Private content</p>',
+            };
           if (nextListExpires) {
             nextListExpires = false;
             return { status: 401, url: BUPA_ORIGIN + argument, html: '' };
@@ -236,6 +249,39 @@ function fixture(
     },
   };
 }
+
+test('maintenance ends login, claims polling and recovery without a further retry or master update', async () => {
+  for (const maintenanceAt of ['initial', 'claims', 'recovery']) {
+    const trial = fixture(maintenanceAt === 'recovery' ? 'between-members' : null, {
+      maintenanceAt,
+    });
+    const before = fs.readFileSync(MASTER);
+    const events = [];
+    const { emit } = trial.options;
+    await assert.rejects(
+      fetchHousehold({
+        ...trial.options,
+        emit(event) {
+          events.push(event);
+          emit(event);
+        },
+      }),
+      (error) => {
+        assert.equal(error.code, 'BUPA_MAINTENANCE');
+        assert.equal(error.retryable, false);
+        assert.doesNotMatch(error.message, /Private content/);
+        return true;
+      },
+    );
+    assert.equal(
+      events.some((e) => /Waiting/.test(e.message)),
+      false,
+    );
+    assert.deepEqual(trial.confirmations, []);
+    assert.deepEqual(fs.readFileSync(MASTER), before);
+    trial.verifyClosed();
+  }
+});
 
 test('page navigation respects long server cooldowns during initial login and member selection', async () => {
   for (const initial of [true, false]) {

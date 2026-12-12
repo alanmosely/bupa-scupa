@@ -36,7 +36,7 @@ file cannot be reserved, the source command still returns JSON on stdout.
 
 ## Commands
 
-Version 0.4.0 keeps the v1 response schemas. A normal
+Version 0.4.1 keeps the v1 response schemas. A normal
 sync can revisit up to eight additional older claims per member to check on
 follow-ups and rotate coverage. A parse defers conflicting assessments that
 cannot be ordered from payment dates. Committed imports record local source
@@ -106,7 +106,10 @@ Codes include `INVALID_INPUT`, `SETUP_REQUIRED`, `HUMAN_ACTION_REQUIRED`, `BUSY`
 codes or cookie values are included. Claim amounts in canonical rows are decimal
 strings; report amounts are JSON numbers in each named currency.
 
-Portal HTTP failures report `BUPA_RATE_LIMITED` (429) or `BUPA_REQUEST_FAILED`
+When SCUPA recognises the MembersWorld maintenance notice, it stops the
+current operation with `BUPA_MAINTENANCE` and `retryable: false`. Do not start
+an automatic retry loop. The user can start a new sync after service resumes.
+Other portal HTTP failures report `BUPA_RATE_LIMITED` (429) or `BUPA_REQUEST_FAILED`
 with their HTTP status. Temporary failures are retried with backoff and respect
 `Retry-After`; long cooldowns stop with the saved PDFs preserved. A real expired
 login pauses sync for manual sign-in in the same browser, then restores and verifies

@@ -1366,6 +1366,26 @@ test('invalid responses from both transports remain refused with useful safe dia
   assert.doesNotMatch(JSON.stringify(invalid), /Private response text/);
 });
 
+test('a maintenance response stops downloads without retrying or logging the page', async () => {
+  const href =
+    'https://membersworld.bupaglobal.com/api/sitecore/Plan/DownloadFile?fileId=synthetic';
+  const context = {
+    request: {
+      get: async () => ({
+        status: () => 200,
+        headers: () => ({ 'content-type': 'text/html' }),
+        url: () => href,
+        body: async () => Buffer.from('<h1>We are updating MembersWorld</h1>'),
+        dispose: async () => {},
+      }),
+    },
+  };
+  await assert.rejects(downloadPdf({}, context, href, { onInvalid: () => assert.fail() }), {
+    code: 'BUPA_MAINTENANCE',
+    retryable: false,
+  });
+});
+
 test('login bodies trigger sign-in recovery even with a PDF content type', async () => {
   const href =
     'https://membersworld.bupaglobal.com/api/sitecore/Plan/DownloadFile?fileId=synthetic';

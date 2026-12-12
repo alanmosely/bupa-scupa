@@ -50,6 +50,13 @@ export function inspectArchive(archive = ARCHIVE, strict = false) {
   function walk(dir) {
     for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
       if (dir === archive.data && !managed.has(item.name)) {
+        // On Windows a differently cased name still resolves when SCUPA opens it.
+        // Omitting it from both the inventory and the copy would pass verification.
+        const canonical = item.name.toLowerCase();
+        requireSafe(
+          !managed.has(canonical),
+          `Unexpected archive name ${item.name}. Expected ${canonical}. Check the spelling and case.`,
+        );
         if (strict) throw new Error('Unexpected entry in backup archive.');
         continue;
       }
@@ -114,7 +121,7 @@ export function inspectArchive(archive = ARCHIVE, strict = false) {
     documentReviews(folder);
   }
   for (const item of entries)
-    if (/^raw\/[^/]+\/CL\d{12}\/current\.json$/.test(item.file)) {
+    if (/^raw\/[^/]+\/CL\d{12}\/current\.json$/i.test(item.file)) {
       const metadata = JSON.parse(fs.readFileSync(path.join(archive.data, item.file), 'utf8'));
       for (const name of metadata.files)
         if (metadata.hashes)
