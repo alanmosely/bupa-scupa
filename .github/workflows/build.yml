@@ -38,6 +38,7 @@ jobs:
       - run: npm run test:desktop
       - run: npm run test:portal
       - run: node scripts/smoke.js --packaged --browser --cancel-parse
+      - run: node scripts/claims-smoke.js --packaged
       - run: node scripts/agent-smoke.js
       - run: node scripts/agent-smoke.js --portable
       - run: node scripts/agent-cancel-smoke.js

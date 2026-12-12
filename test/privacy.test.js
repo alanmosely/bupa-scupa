@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { checkPublicPath, checkTrackedFiles } from '../scripts/check.js';
+import { checkContent, checkPublicPath, checkTrackedFiles, files } from '../scripts/check.js';
 
 fs.mkdirSync('.cache/tests', { recursive: true });
 function git(root, args) {
@@ -20,18 +20,47 @@ test('public path policy rejects archive material and unknown roots', () => {
     'household.json',
     'workspace.json',
     'src/workspace.json',
+    'src/history.json',
+    'test/verification.json',
+    'scripts/last-backup.json',
+    'docs/last-checked.json',
     'raw/statement.pdf',
     'master/claims.csv',
     'docs/capture.pdf',
     'docs/images/portal.png',
     'docs/images/dashboard.jpg',
     'src/household.json',
+    'test/household-123.json',
+    'docs/manifest.json',
+    'test/Current.json',
+    'src/download-progress.json',
+    'scripts/document-reviews.json',
+    'src/archive-location.json',
+    'assets/claims.csv.pending-report.json',
     'misc/secret.txt',
   ])
     assert.throws(() => checkPublicPath(file));
   checkPublicPath('docs/RELEASE.md');
   checkPublicPath('docs/images/dashboard.png');
   checkPublicPath('src/core/parse.js');
+});
+test('public source roots cannot point at another directory', () => {
+  const root = repository();
+  fs.symlinkSync(
+    path.join(root, '.git'),
+    path.join(root, 'docs'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  assert.throws(() => files(root), /symbolic links/);
+});
+test('publication checks catch escaped profile paths and case variants of references', () => {
+  const profile = ['C:', 'Users', 'Demo', 'file'].join('\\');
+  assert.throws(
+    () => checkContent('docs/sample.json', JSON.stringify(profile)),
+    /Personal machine/,
+  );
+  checkContent('docs/sample.json', JSON.stringify(profile.replace('Demo', 'Example')));
+  assert.throws(() => checkContent('README.md', 'cl' + '0'.repeat(12)), /Non-synthetic/);
 });
 test('a tracked file outside packaging roots cannot pass publication checks', () => {
   const root = repository();

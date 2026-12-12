@@ -44,6 +44,27 @@ export function resolveNavigationHref(links, needle, baseUrl, memberId = null) {
 }
 
 const pdfHeaderLine = /^%PDF-\d\.\d[\r\n]/;
+export const PDF_SIZE_LIMIT = 64 * 1024 * 1024;
+
+/** The checkpoint key and both download transports must identify the same attachment. */
+export function attachmentId(href) {
+  const url = URL.parse(href);
+  const ids = url && [...url.searchParams].filter(([name]) => /^fileId$/i.test(name));
+  if (
+    !url ||
+    url.origin !== BUPA_ORIGIN ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/api/sitecore/Plan/DownloadFile' ||
+    ids?.length !== 1 ||
+    ids[0][0] !== 'fileId' ||
+    !ids[0][1].trim()
+  )
+    throw Object.assign(new ScupaError('INVALID_DOWNLOAD', 'Unexpected document link.'), {
+      retryable: false,
+    });
+  return ids[0][1];
+}
 
 export function validatePdf(body) {
   if (Buffer.isBuffer(body) && pdfHeaderLine.test(body.subarray(0, 16).toString('latin1'))) {
@@ -152,12 +173,17 @@ export function validatePortalResponse(
   { status, url, loginPage = false, retryAfter = null },
   request,
 ) {
-  const destination = new URL(url, BUPA_ORIGIN);
+  const limited = status === 429;
+  const retryable = limited || (status >= 500 && status < 600);
+  // A server error can itself point to a login page. Honour its cooldown
+  // before treating a redirect or sign-in form as an expired session.
+  const destination = retryable ? null : new URL(url, BUPA_ORIGIN);
   if (
-    status === 401 ||
-    destination.origin !== BUPA_ORIGIN ||
-    /login|sign.?in/i.test(destination.pathname) ||
-    loginPage
+    destination &&
+    (status === 401 ||
+      destination.origin !== BUPA_ORIGIN ||
+      /login|sign.?in/i.test(destination.pathname) ||
+      loginPage)
   )
     throw Object.assign(
       new ScupaError(
@@ -167,8 +193,6 @@ export function validatePortalResponse(
       { retryable: false },
     );
   if (status >= 200 && status < 300) return;
-  const limited = status === 429;
-  const retryable = limited || (status >= 500 && status < 600);
   let retryAfterMs = 0;
   if (retryAfter) {
     retryAfterMs = /^\d+(?:\.\d+)?$/.test(retryAfter.trim())

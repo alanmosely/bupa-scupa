@@ -9,6 +9,7 @@ const { launchInstalledBrowser } = await import('../src/core/browser.js');
 const { fetchHousehold } = await import('../src/core/portal.js');
 const { loadConfig, RAW } = await import('../src/core/util.js');
 let ambiguous = false;
+let profileLimited = false;
 let wrongClaimsLink = false;
 let wrongClaimsList = false;
 let expireSecond = false;
@@ -26,6 +27,10 @@ async function launchBrowser(options) {
       const url = new URL(route.request().url());
       if (url.origin !== 'https://membersworld.bupaglobal.com') return route.abort();
       const api = url.pathname.startsWith('/api/');
+      if (profileLimited && url.pathname === '/my-profile') {
+        await route.fulfill({ status: 429, headers: { 'Retry-After': '120' }, body: 'Slow down' });
+        return;
+      }
       if (!api) {
         selected = url.searchParams.get('memberid') || 'holder';
         currentPath = url.pathname;
@@ -73,6 +78,13 @@ async function launchBrowser(options) {
   };
   return browser;
 }
+profileLimited = true;
+await assert.rejects(() => fetchHousehold({ launchBrowser }), {
+  code: 'BUPA_RATE_LIMITED',
+  retryAfterMs: 120000,
+});
+assert.deepEqual(loadConfig().members, {});
+profileLimited = false;
 await assert.rejects(() => fetchHousehold({ launchBrowser }), { code: 'HUMAN_ACTION_REQUIRED' });
 assert.deepEqual(loadConfig().members, {});
 await assert.rejects(() => fetchHousehold({ launchBrowser, confirmHousehold: async () => false }), {

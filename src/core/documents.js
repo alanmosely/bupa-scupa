@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { RAW, loadConfig } from './util.js';
 import { ScupaError } from './errors.js';
+import { validDate } from './claims.js';
 
 const statementFile = /^statement_\d+_[A-Za-z0-9._-]+\.pdf$/i;
 export const documentHash = (file) =>
@@ -16,7 +17,7 @@ function readMetadata(file) {
   }
 }
 
-export function currentClaimFiles(directory) {
+export function currentClaimFiles(directory, verify = false) {
   if (fs.lstatSync(directory).isSymbolicLink())
     throw new Error('Linked archive directories are not supported.');
   const manifest = path.join(directory, 'current.json');
@@ -38,14 +39,32 @@ export function currentClaimFiles(directory) {
     current.files.some((file) => !files.includes(file))
   )
     throw new Error('invalid or missing PDF entries in current.json');
+  if (current.hashes !== undefined) {
+    const hashes = current.hashes;
+    if (
+      !hashes ||
+      typeof hashes !== 'object' ||
+      Array.isArray(hashes) ||
+      Object.keys(hashes).length !== current.files.length ||
+      current.files.some(
+        (file) =>
+          !Object.hasOwn(hashes, file) ||
+          !/^[a-f0-9]{64}$/.test(hashes[file]) ||
+          (verify && documentHash(path.join(directory, file)) !== hashes[file]),
+      )
+    )
+      throw new Error(
+        'A current PDF or its checksum has changed. Check your backup or refresh the claim.',
+      );
+  }
   return current.files;
 }
 
 export function documentReviews(directory) {
   const file = path.join(directory, 'document-reviews.json');
-  if (!fs.existsSync(file)) return { supporting: {}, assessments: {} };
-  if (fs.lstatSync(file).isSymbolicLink())
-    throw new Error('Linked document reviews are not supported.');
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return { supporting: {}, assessments: {} };
+  if (!stat.isFile()) throw new Error('Linked document reviews are not supported.');
   const review = readMetadata(file);
   const assessments = review?.assessments === undefined ? {} : review.assessments;
   if (
@@ -61,8 +80,11 @@ export function documentReviews(directory) {
         Object.entries(decisions).some(
           ([name, entry]) =>
             !statementFile.test(name) ||
-            !/^[a-f0-9]{64}$/.test(entry?.sha256) ||
-            typeof entry?.reviewedAt !== 'string',
+            typeof entry?.sha256 !== 'string' ||
+            !/^[a-f0-9]{64}$/.test(entry.sha256) ||
+            typeof entry.reviewedAt !== 'string' ||
+            !validDate(entry.reviewedAt.slice(0, 10)) ||
+            !Number.isFinite(Date.parse(entry.reviewedAt)),
         ),
     ) ||
     Object.keys(review.supporting).some((name) => Object.hasOwn(assessments, name))
@@ -84,7 +106,7 @@ export function resolveDocument(file) {
 }
 
 /** Current statements and supporting PDFs, with the same archive boundary as document reviews. */
-export function resolveClaimPdf(file) {
+export function resolveClaimPdf(file, historical = false) {
   const parts = typeof file === 'string' ? file.split('/') : [];
   if (
     parts.length !== 3 ||
@@ -100,7 +122,7 @@ export function resolveClaimPdf(file) {
     if (fs.lstatSync(absolute).isSymbolicLink())
       throw new ScupaError('INVALID_INPUT', 'Linked archive documents are not supported.');
   }
-  if (!currentClaimFiles(path.dirname(absolute)).includes(parts[2]))
+  if (!historical && !currentClaimFiles(path.dirname(absolute)).includes(parts[2]))
     throw new ScupaError('INVALID_INPUT', 'This PDF is no longer current. Recheck saved PDFs.');
   return absolute;
 }

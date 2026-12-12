@@ -1,5 +1,58 @@
 # Validation
 
+## Version 0.4.0 candidate — 12 December 2026
+
+The local Windows 11 x64 build (26300) passed all 172 automated tests with
+PDF and FFmpeg source checks required and zero skips. A clean install from
+the lockfile passed the npm audit. Source, formatting, lint, type and privacy
+checks passed. All 115 files in the Git index were checked against the
+allowlist, including the staged contents and working copies.
+
+Both development and packaged desktop tests passed using synthetic archives.
+The packaged app displayed the first 100 of 10,000 prepared claims in 820 ms
+in one run. The CSV export included all 10,000 rows. The packaged agent passed
+its contract checks and 128 concurrent startup commands. Cancelling before
+sync and during local PDF parsing preserved the archive.
+
+The simulated portal and discovery checks passed with requests intercepted.
+These covered zero-claim members, manual confirmation and refusal, rate limits,
+interrupted downloads and recovery. The portable EXE passed the agent contract
+checks with only Windows system tools on PATH. Three pairs of simultaneous
+launches each used separate runtime directories.
+
+MembersWorld maintenance prevented a fresh live acceptance run from getting
+past the sign-in step. The private session closed and a read-only status check
+confirmed the new archive remained unconfigured and unlocked. Member checks,
+live downloads and comparison with original statements still require a new
+manual session. A trusted signing certificate and fresh Windows image were
+unavailable.
+
+## Earlier development build — 12 December 2026
+
+The earlier build retained the 0.3.4 checkout version number. The following
+results apply only to local development on Windows x64 build 26300. All
+archives and PDF fixtures for this pass were synthetic.
+
+- Two assessments with the same payment date and different amounts were
+  deferred in both timestamp orders. The existing payment stayed unchanged.
+  A separate cross-folder conflict left the new amount unknown and allowed
+  the unrelated claim to import.
+- Recovery tests covered interrupted report delivery, a missing source,
+  redirection through a directory link, an extra PDF, a modified workspace
+  and a mismatched restore preview. The verified copy retained both PDF
+  revisions, history, the master and personal settings.
+- The packaged desktop displayed the first 100 of 10,000 synthetic records
+  in 328 ms in one local run. The test expanded the list, exported all 10,000
+  matching rows and located the last reference by search. This measures
+  browsing a prepared master, not downloading or parsing 10,000 statements.
+- Offline desktop checks exercised opening a source statement from history,
+  marking changes as seen, dashboard drill-downs, native backup dialogs with
+  synthetic selections, restoring a separate copy and cancelling PDF parsing.
+  The packaged agent passed 128 concurrent startup checks.
+- The opt-in signing command refused a missing certificate before packaging.
+  No code-signing identity was available. Trusted signing, testing on a fresh
+  Windows image and manual live portal acceptance remain outstanding.
+
 ## Version 0.3.3 release — 15 November 2026
 
 [Version 0.3.3](https://github.com/alanmosely/bupa-scupa/releases/tag/v0.3.3)

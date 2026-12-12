@@ -5,16 +5,50 @@ import os from 'node:os';
 import { BUPA_ORIGIN, HEADERS } from './model.js';
 export { HEADERS };
 
-export const DATA = path.resolve(
+export function archivePaths(root) {
+  const data = path.resolve(root);
+  return Object.freeze({
+    data,
+    lockFile: path.join(data, '.scupa-lock'),
+    recoveryFile: path.join(data, '.scupa-recovery'),
+    raw: path.join(data, 'raw'),
+    master: path.join(data, 'master', 'claims.csv'),
+    parsed: path.join(data, 'parsed.json'),
+    reports: path.join(data, 'reports'),
+    workspace: path.join(data, 'workspace.json'),
+  });
+}
+export const ARCHIVE = archivePaths(
   process.env.SCUPA_DATA_DIR || path.join(os.homedir(), 'Documents', 'BUPA SCUPA'),
 );
-export const RAW = path.join(DATA, 'raw');
-export const MASTER = path.join(DATA, 'master', 'claims.csv');
-export const PARSED = path.join(DATA, 'parsed.json');
-export const REPORTS = path.join(DATA, 'reports');
-export const ensureDir = (p) => fs.mkdirSync(p, { recursive: true });
-export function atomicWrite(file, contents) {
-  ensureDir(path.dirname(file));
+export const { data: DATA, raw: RAW, master: MASTER, parsed: PARSED, reports: REPORTS } = ARCHIVE;
+// The selected root may itself be an alias. Never follow a junction or symlink
+// below it, including when a parent of a new file already exists.
+export function checkArchivePath(file, archive = ARCHIVE) {
+  const relative = path.relative(archive.data, file);
+  if (
+    !relative ||
+    relative === '..' ||
+    relative.startsWith('..' + path.sep) ||
+    path.isAbsolute(relative)
+  )
+    return;
+  let current = archive.data;
+  for (const part of relative.split(path.sep)) {
+    current = path.join(current, part);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) break;
+    if (stat.isSymbolicLink())
+      throw new Error('Linked archive files and folders are not supported.');
+  }
+}
+export function ensureDir(directory, archive = ARCHIVE) {
+  checkArchivePath(directory, archive);
+  fs.mkdirSync(directory, { recursive: true });
+}
+export function atomicWrite(file, contents, archive = ARCHIVE) {
+  checkArchivePath(file, archive);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   try {
     fs.writeFileSync(temporary, contents, { flag: 'wx', mode: 0o600 });
@@ -24,8 +58,9 @@ export function atomicWrite(file, contents) {
   }
 }
 /** @returns {import('./model.js').Household} */
-export function loadConfig() {
-  const file = path.join(DATA, 'household.json');
+export function loadConfig(archive = ARCHIVE) {
+  const file = path.join(archive.data, 'household.json');
+  checkArchivePath(file, archive);
   const cfg = fs.existsSync(file)
     ? JSON.parse(fs.readFileSync(file, 'utf8'))
     : {
@@ -35,8 +70,10 @@ export function loadConfig() {
         watchlist: [],
       };
   if (
-    cfg.schemaVersion !== 1 ||
+    cfg?.schemaVersion !== 1 ||
     cfg.baseUrl !== BUPA_ORIGIN ||
+    (cfg.lastSync != null &&
+      (typeof cfg.lastSync !== 'string' || !Number.isFinite(Date.parse(cfg.lastSync)))) ||
     !cfg.members ||
     Array.isArray(cfg.members) ||
     typeof cfg.members !== 'object'
@@ -46,6 +83,8 @@ export function loadConfig() {
     if (
       !/^[a-z0-9_]{1,64}$/.test(id) ||
       !member ||
+      (member.self !== undefined && typeof member.self !== 'boolean') ||
+      (member.needsConfirmation !== undefined && typeof member.needsConfirmation !== 'boolean') ||
       typeof member.displayName !== 'string' ||
       !member.displayName.trim() ||
       member.displayName.length > 100 ||
@@ -84,11 +123,5 @@ export function ddmmyyyyToIso(s) {
   return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
 }
 export const md5 = (data) => crypto.createHash('md5').update(data).digest('hex');
-export const parseMoney = (s) => parseFloat(String(s).replace(/[£€$,\s]/g, ''));
-export function fmtMoney(n) {
-  if (n === '' || n == null || Number.isNaN(n)) return '';
-  const r = Math.round(n * 100) / 100;
-  return Number.isInteger(r) ? r.toFixed(1) : String(r);
-}
 export const todayIso = () => new Date().toISOString().slice(0, 10);
 export const nowStamp = () => new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);

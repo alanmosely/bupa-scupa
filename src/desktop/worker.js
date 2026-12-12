@@ -37,6 +37,7 @@ try {
       'update-follow-up',
       'save-view',
       'remove-view',
+      'seen-changes',
     ].includes(workerData.command)
   ) {
     const release = service.acquireLock();
@@ -49,6 +50,8 @@ try {
       else if (workerData.command === 'update-follow-up')
         result = service.updateFollowUp(workerData);
       else if (workerData.command === 'save-view') result = service.saveClaimView(workerData);
+      else if (workerData.command === 'seen-changes')
+        result = service.acknowledgeChanges(workerData.count);
       else if (workerData.command === 'remove-view') result = service.removeClaimView(workerData);
       else if (workerData.command === 'parse')
         result = service.reparse({ dryRun: workerData.dryRun, checkCancelled });
@@ -80,7 +83,25 @@ try {
     } finally {
       release();
     }
-  } else if (workerData.command === 'snapshot') result = service.snapshot();
+  } else if (
+    ['backup', 'verify-backup', 'restore-backup', 'check-archive'].includes(workerData.command)
+  ) {
+    const { createBackup, restoreBackup, verifyBackup, checkIntegrity } =
+      await import('../core/backup.js');
+    const { command, folder, parent, expected } = workerData;
+    if (command === 'restore-backup') result = restoreBackup(folder, parent, expected);
+    else if (command === 'verify-backup') result = verifyBackup(folder);
+    else {
+      const release = service.acquireLock();
+      try {
+        result = command === 'backup' ? createBackup(parent) : checkIntegrity();
+      } finally {
+        release();
+      }
+    }
+  } else if (workerData.command === 'historical-statement')
+    result = service.historicalStatement(workerData);
+  else if (workerData.command === 'snapshot') result = service.snapshot();
   else if (workerData.command === 'claim-details') result = service.claimDetails(workerData);
   else if (workerData.command === 'claim-document-path')
     result = service.claimDocumentPath(workerData);

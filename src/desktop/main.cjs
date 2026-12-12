@@ -27,6 +27,16 @@ let agent;
 let finishAgent;
 let agentSession;
 const prefsPath = () => path.join(app.getPath('userData'), 'archive-location.json');
+function selectedArchive() {
+  if (process.env.SCUPA_DATA_DIR) return process.env.SCUPA_DATA_DIR;
+  try {
+    const saved = JSON.parse(fs.readFileSync(prefsPath(), 'utf8')).dataDir;
+    if (saved) return saved;
+  } catch {
+    /* First launch. */
+  }
+  return path.join(app.getPath('documents'), 'BUPA SCUPA');
+}
 function progress(value) {
   if (agentSession && value.phase) {
     const humanAction =
@@ -145,7 +155,7 @@ app
     // ready precedes the native main loop. Fast agent commands must not call
     // app.exit while Chromium's startup threads are still being initialised.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const { parseArgs, execute, envelope, exitCode, writeResult, createAgentSession } =
+    const { parseArgs, execute, envelope, exitCode, argumentFailure, createAgentSession } =
       await import('../agent.js');
     finishAgent = (result, error) => {
       if (!agent) return;
@@ -162,30 +172,12 @@ app
       try {
         agent = parseArgs(args.slice(agentIndex + 1));
       } catch (error) {
-        try {
-          process.stdout.write(
-            writeResult(
-              error.options?.output,
-              envelope('unknown', null, error),
-              error.options?.dataDir,
-            ),
-          );
-        } catch (outputError) {
-          process.stderr.write(outputError.message + '\n');
-        }
+        process.stdout.write(argumentFailure(error, error.options?.dataDir || selectedArchive()));
         app.exit(exitCode(error));
         return;
       }
     }
-    dataDir = agent?.options.dataDir || process.env.SCUPA_DATA_DIR;
-    if (!dataDir) {
-      try {
-        dataDir = JSON.parse(fs.readFileSync(prefsPath(), 'utf8')).dataDir;
-      } catch {
-        /* First launch. */
-      }
-    }
-    dataDir ||= path.join(app.getPath('documents'), 'BUPA SCUPA');
+    dataDir = agent?.options.dataDir || selectedArchive();
     if (!path.isAbsolute(dataDir)) throw new Error('Archive path must be absolute.');
     if (agent) {
       try {
@@ -287,12 +279,15 @@ app
           if (error) throw new Error(error);
           return { ok: true, result: undefined };
         }
-        if (command === 'open-claim-document') {
-          const file = await run('claim-document-path', {
-            claimRef: options.claimRef,
-            file: options.file,
-            sha256: options.sha256,
-          });
+        if (command === 'open-history' || command === 'open-claim-document') {
+          const file = await run(
+            command === 'open-history' ? 'historical-statement' : 'claim-document-path',
+            {
+              claimRef: options.claimRef,
+              file: options.file,
+              sha256: options.sha256,
+            },
+          );
           const error = await shell.openPath(file);
           if (error) throw new Error(error);
           return { ok: true, result: undefined };
@@ -334,6 +329,57 @@ app
           }
           return { ok: true, result: undefined };
         }
+        if (['backup', 'restore-backup', 'check-archive', 'verify-backup'].includes(command)) {
+          if (agent || active)
+            throw new Error('Open SCUPA normally and finish other operations first.');
+          const current = dataDir;
+          const choose = async (title, create = false) => {
+            const choice = await dialog.showOpenDialog(window, {
+              title,
+              properties: create ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
+            });
+            if (current !== dataDir) throw new Error('Archive changed. Start again.');
+            return choice.canceled ? null : choice.filePaths[0];
+          };
+          const cancelled = { ok: true, result: null };
+          if (command === 'check-archive') return { ok: true, result: await run(command) };
+          if (command === 'backup') {
+            const parent = await choose(
+              'Choose a private backup location outside your archive. Files are unencrypted.',
+              true,
+            );
+            if (!parent) return cancelled;
+            return { ok: true, result: await run(command, { parent }) };
+          }
+          const folder = await choose(
+            'Choose the SCUPA backup folder containing verification.json',
+          );
+          if (!folder) return cancelled;
+          const preview = await run('verify-backup', { folder });
+          if (command === 'verify-backup') return { ok: true, result: preview };
+          const choice = await dialog.showMessageBox(window, {
+            type: 'question',
+            title: 'Restore a verified backup',
+            message:
+              preview.claims +
+              ' claims and ' +
+              preview.pdfs +
+              ' PDFs from ' +
+              new Date(preview.at).toLocaleString('en-GB'),
+            detail:
+              'Restore a separate copy into a new private folder. Your active archive stays unchanged. Only restore backups you trust.',
+            buttons: ['Cancel', 'Choose destination'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (choice.response !== 1) return cancelled;
+          const parent = await choose('Choose where to create the restored copy', true);
+          if (!parent) return cancelled;
+          return {
+            ok: true,
+            result: await run(command, { folder, parent, expected: preview.checksum }),
+          };
+        }
         if (command === 'export') {
           const choice = await dialog.showSaveDialog(window, {
             title: 'Export claims for a spreadsheet',
@@ -360,6 +406,7 @@ app
             'update-follow-up',
             'save-view',
             'remove-view',
+            'seen-changes',
           ].includes(command)
         )
           throw new Error('Unsupported command.');
@@ -371,6 +418,7 @@ app
             'update-follow-up',
             'save-view',
             'remove-view',
+            'seen-changes',
           ].includes(command)
         )
           throw Object.assign(
@@ -392,12 +440,18 @@ app
                   : command === 'claim-details'
                     ? { claimRef: options.claimRef }
                     : command === 'update-follow-up'
-                      ? { claimRef: options.claimRef, followUp: options.followUp }
-                      : command === 'save-view'
-                        ? { name: options.name, query: options.query }
-                        : command === 'remove-view'
-                          ? { id: options.id }
-                          : {};
+                      ? {
+                          claimRef: options.claimRef,
+                          followUp: options.followUp,
+                          expectedVersion: options.expectedVersion,
+                        }
+                      : command === 'seen-changes'
+                        ? { count: options.count }
+                        : command === 'save-view'
+                          ? { name: options.name, query: options.query }
+                          : command === 'remove-view'
+                            ? { id: options.id }
+                            : {};
         if (agent && command === 'sync') agentSession.event({ phase: 'starting' });
         const result = await run(command, safeOptions);
         if (agent && command === 'setup')

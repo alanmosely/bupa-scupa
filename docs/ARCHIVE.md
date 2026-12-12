@@ -6,21 +6,34 @@ needed. Replacing the executable does not move or remove the archive.
 
 ## Files
 
-| Path                 | Contents                                              |
-| -------------------- | ----------------------------------------------------- |
-| `household.json`     | Private member names and settings                     |
-| `workspace.json`     | Personal follow-up notes, dates, pins and saved views |
-| `raw/`               | Permanent PDF archive, including changed revisions    |
-| `master/claims.csv`  | Canonical claim records                               |
-| `master/backups/`    | Previous master versions                              |
-| `parsed.json`        | Parsing results and diagnostics                       |
-| `reports/`           | Changes from each merge                               |
-| `household-backups/` | Previous settings after name corrections              |
+| Path                             | Contents                                                       |
+| -------------------------------- | -------------------------------------------------------------- |
+| `household.json`                 | Private member names and settings                              |
+| `workspace.json`                 | Personal follow-up notes, dates, pins and saved views          |
+| `raw/`                           | Permanent PDF archive, including changed revisions             |
+| `master/claims.csv`              | Canonical claim records                                        |
+| `master/history.json`            | Assessment history, source filenames, hashes and changes       |
+| `last-backup.json`               | Time and checksum of the last backup created and verified here |
+| `raw/<member>/last-checked.json` | Portal checks used for refresh scheduling                      |
+| `master/backups/`                | Previous master versions                                       |
+| `parsed.json`                    | Parsing results and diagnostics                                |
+| `reports/`                       | Changes from each merge                                        |
+| `household-backups/`             | Previous settings after name corrections                       |
 
 Back up the **entire archive folder**. These files contain personal records and
 must stay out of public repositories and issue reports. SCUPA does not encrypt
 them; use your operating system's account controls, disk encryption and backups.
 See [privacy](../PRIVACY.md).
+
+Keep the files and folders inside the archive together. SCUPA refuses links
+and junctions that redirect its master, backups or PDF folders. A redirected
+reports folder leaves the change report pending. The archive root itself can
+still be selected through a folder alias.
+
+SCUPA checks master claim references and household membership before displaying,
+exporting or syncing claims. If it reports a duplicate reference, unknown member
+or damaged CSV, preserve the archive and check the master and household backups
+from the same household before retrying.
 
 Each successfully downloaded claim has a `current.json` file beside its PDFs.
 It identifies the complete set returned by the portal, including a restored older
@@ -37,6 +50,12 @@ completed before another PDF in the same claim failed. Each claim's private
 sizes and completion times; no authenticated URLs or login data are saved.
 The progress message says when a saved PDF is reused.
 
+If Bupa signs you out during a download, sign in again in the same browser.
+SCUPA rechecks the member and remaining claims, then fetches fresh document
+links. If a claim disappears, its received date changes or its document list
+changes, sync stops. Start sync again to check the new list. Previously saved
+PDFs stay in the archive.
+
 Resume is limited to 24 hours and downloads saved after the last successful sync.
 Matching files must still pass PDF, size and SHA-256 checks. New or changed
 attachment identifiers, missing files and damaged files download again. Recent
@@ -46,13 +65,26 @@ incomplete older download are downloaded again. **Refresh all claims** always
 downloads every selected PDF. A download checkpoint never approves an assessment;
 the usual document reviews and parsing checks still apply.
 
-Archives created before this metadata existed use payment dates and file times
-until refreshed. Use **Archive options → Refresh all claims** to record the
+For legacy folders without a current selection, SCUPA considers all available
+statement revisions. If two current assessments disagree and the payment dates
+cannot establish which is later, SCUPA flags the affected claim for review.
+Copying, renaming or restoring files cannot resolve a conflict. The last known
+payment stays in the master. New claims show unknown amounts. Check the original
+documents in **Archive help** and refresh to get the current selection. If Bupa
+continues to provide conflicting documents, the claim stays under review.
+
+Use **Archive options → Refresh all claims** to record the
 current files for every claim still available in Bupa's 36-month window. This
 also catches reassessments outside the normal 14-day incremental overlap.
 Normal sync always checks claims missing from the verified member's archive,
 even when their references are older than the overlap. It also revisits claims
-awaiting statements or a document review. **Recheck saved PDFs** works offline
+awaiting statements or a document review. After verification a normal sync
+also checks up to five older pinned, scheduled or unreviewed partial/rejected
+claims per member after a day and up to three other older claims after 30 days.
+Never-checked claims and then the least recently checked come first in each
+group. These checks run only when you start a sync. A check date means SCUPA
+visited the claim, even when a new statement was still pending.
+**Recheck saved PDFs** works offline
 and does not fetch portal changes.
 
 After a successful sync or recheck, expand **View changes** to see added claims
@@ -86,6 +118,23 @@ are successfully rechecked or synced.
 
 ## Browsing and following up
 
+The dashboard shows household totals. Select a total to replace the active
+filters. **Claim breakdown** groups the current results by member, month received
+or provider. Select a group to filter the list. **Possible shortfall** includes
+positive differences on partially paid or rejected claims with comparable
+currencies and no pending import. Check your invoice before treating any
+difference as an outstanding balance. Exports include all matching rows even
+when only the first 100 are visible.
+
+**Recent changes** keeps unseen changes and the latest 150 additions and
+reassessments. Marking these as seen is separate from reviewing an assessment.
+**Claim timeline** includes recorded changes and follow-up actions. Times are
+when SCUPA recorded them. For existing archives use **Recheck saved PDFs** to
+establish a source for unchanged assessments. Earlier events cannot be
+reconstructed reliably. A historical statement opens only when its saved hash
+and extracted claim reference still match. It stays separate from the current
+document selection.
+
 Select a claim row or its reference to open claim details. This shows assessment
 dates, invoice number, payment recipient, benefit category and archive notes. The
 document buttons open the current statements and supporting PDFs in your usual
@@ -100,6 +149,8 @@ Expand **Your follow-up** in claim details to add notes, a last-chased date and 
 next follow-up date, then choose
 **Save follow-up**. Scheduled follow-ups appear immediately and show whether due.
 The collapsed section shows a brief summary of your saved follow-up.
+If another window saves changes to the same follow-up, your draft stays open.
+Copy your edits, reopen the claim and combine them with the latest notes before saving.
 No notification is sent; open the queue to check them.
 
 **Reviewed — no further action on this assessment** clears its automatic attention
@@ -149,6 +200,11 @@ Recognised Bupa statements import automatically, including reassessments. SCUPA
 checks the Bupa layout and issuer details, benefit rows, payment totals and
 currencies. Routine statements do not need a confirmation click.
 
+Impossible payment or treatment dates, missing amount markers such as N/A and
+conversion tables with missing or repeated currency labels require review.
+SCUPA keeps previous payments for
+affected claims while other validated statements can still import.
+
 Where Bupa labels an amount as before tax/discount, the claim amount uses the
 final invoice column. The original figure is retained in the assessment notes.
 A provider discount is not an unpaid balance. Unlabelled columns and actual
@@ -196,6 +252,32 @@ without removing historical master records. Recognised Bupa statements continue
 to import automatically. Agents cannot make manual document-review decisions.
 These decisions are included when you back up the entire archive. Text extraction
 failures and malformed text statements cannot be bypassed with this action.
+
+## Verify and restore a complete backup
+
+1. Choose **Archive options → Check archive integrity**. This checks the master,
+   workspace, history, member folders, document selections, PDF structure and
+   recorded checksums. A legacy PDF without a recorded hash cannot be compared
+   with its original download. An integrity check cannot confirm Bupa's assessment.
+2. Choose **Create verified backup** and select a private location outside
+   the archive. SCUPA creates a new dated folder, copies its managed files,
+   and compares SHA-256 hashes of the source and copy. The managed files are
+   the household, workspace, parsed diagnostics and the complete raw, master,
+   reports and household-backups trees. Unrelated files at the archive root,
+   temporary locks and the local backup receipt are excluded.
+3. Keep the whole folder, including `archive/` and `verification.json`. Both
+   contain sensitive information. Choose **Verify a backup** to check the copy
+   again. A checksum detects changes relative to the manifest. Only use trusted
+   backups since someone with write access could replace both.
+4. Choose **Restore a backup** in the footer, including before setup. Select
+   the backup folder, check the date and counts, then choose a destination.
+   SCUPA checks the manifest again and verifies a separate copy before naming
+   it `archive`. The original archive stays selected. Use **Choose another
+   archive** to open the restored folder. Never work directly in the backup.
+
+If verification fails, preserve both copies and inspect the reported problem.
+An interrupted operation may leave an incomplete private folder. A missing
+receipt means SCUPA cannot confirm a previous backup from this location.
 
 ## Restore a master backup
 

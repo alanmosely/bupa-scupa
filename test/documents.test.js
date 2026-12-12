@@ -240,6 +240,22 @@ test(
     fs.writeFileSync(reviews, '{broken');
     assert.throws(() => service.reparse(), { code: 'PARSE_FAILED' });
     assert.deepEqual(fs.readFileSync(MASTER), master);
+    const sha256 = documentHash(scan);
+    for (const invalid of [
+      { sha256: [sha256], reviewedAt: '2000-01-02' },
+      { sha256, reviewedAt: '2000-02-31' },
+      { sha256, reviewedAt: '' },
+    ]) {
+      fs.writeFileSync(
+        reviews,
+        JSON.stringify({
+          schemaVersion: 1,
+          supporting: { 'statement_2_scan.pdf': invalid },
+        }),
+      );
+      assert.throws(() => service.reparse(), { code: 'PARSE_FAILED' });
+      assert.deepEqual(fs.readFileSync(MASTER), master);
+    }
     for (const bad of [
       '../household.json',
       `demo/${REF}/../../household.json`,

@@ -2,12 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { atomicWrite } from './util.js';
-import { validatePdf } from './safety.js';
-import { BUPA_ORIGIN } from './model.js';
+import { attachmentId, PDF_SIZE_LIMIT, validatePdf } from './safety.js';
 
 const maxAge = 24 * 60 * 60 * 1000;
 const hash = (body) => crypto.createHash('sha256').update(body).digest('hex');
 const safeName = /^(?:statement|supporting)_\d+_[A-Za-z0-9._-]+\.pdf$/;
+function matchesAttachment(filename, name) {
+  if (typeof name !== 'string' || !safeName.test(name)) return false;
+  if (name === filename) return true;
+  const prefix = filename.slice(0, -4) + '__revision_';
+  return name.startsWith(prefix) && /^[a-f0-9]{32}(?:_\d+)?\.pdf$/.test(name.slice(prefix.length));
+}
 
 /**
  * A short-lived download checkpoint, independent of payment approval and merge.
@@ -33,29 +38,36 @@ export function downloadProgress(directory, files, options = {}) {
   const readPdf = (name) => {
     if (!safeName.test(name)) throw new Error('Invalid PDF filename');
     const file = path.join(directory, name);
-    if (regular(file).size > 64 * 1024 * 1024) throw new Error('PDF too large');
+    if (regular(file).size > PDF_SIZE_LIMIT) throw new Error('PDF too large');
     const body = fs.readFileSync(file);
     validatePdf(body);
     return body;
   };
   // Store a one-way identifier, never the authenticated download URL.
-  const source = (file) => {
-    const url = new URL(file.href);
-    if (
-      url.origin !== BUPA_ORIGIN ||
-      url.pathname !== '/api/sitecore/Plan/DownloadFile' ||
-      !url.searchParams.get('fileId')
-    )
-      throw new Error('Unexpected document link.');
-    return hash(url.searchParams.get('fileId'));
-  };
-  const sources = new Set(files.map(source));
+  const source = (file) => hash(attachmentId(file.href));
+  const sources = new Map(files.map((file) => [source(file), file.filename]));
   let entries = [];
   try {
     regular(checkpoint);
     const saved = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
-    if (saved.schemaVersion === 1 && Array.isArray(saved.files))
-      entries = saved.files.filter((entry) => sources.has(entry.source));
+    if (saved.schemaVersion === 1 && Array.isArray(saved.files)) {
+      const seen = new Set();
+      const ambiguous = new Set();
+      for (const entry of saved.files) {
+        if (!sources.has(entry?.source)) continue;
+        if (seen.has(entry.source)) ambiguous.add(entry.source);
+        seen.add(entry.source);
+      }
+      entries = saved.files.filter(
+        (entry) =>
+          sources.has(entry?.source) &&
+          !ambiguous.has(entry.source) &&
+          entry.filename === sources.get(entry.source) &&
+          matchesAttachment(entry.filename, entry.file) &&
+          typeof entry.downloadedAt === 'string' &&
+          recent(entry.downloadedAt),
+      );
+    }
   } catch {
     /* Missing or damaged progress means download again. */
   }
@@ -82,13 +94,7 @@ export function downloadProgress(directory, files, options = {}) {
         new Set(saved.files).size === saved.files.length
       ) {
         const matches = files.map((file) =>
-          saved.files.filter(
-            (name) =>
-              typeof name === 'string' &&
-              (name === file.filename ||
-                (name.startsWith(file.filename.slice(0, -4) + '__revision_') &&
-                  /^[a-f0-9]{32}(?:_\d+)?\.pdf$/.test(name.slice(file.filename.length - 4 + 11)))),
-          ),
+          saved.files.filter((name) => matchesAttachment(file.filename, name)),
         );
         if (
           matches.every((names) => names.length === 1) &&
@@ -128,6 +134,8 @@ export function downloadProgress(directory, files, options = {}) {
   return {
     /** @param {Buffer} [expectedBody] */
     save(file, name, expectedBody) {
+      if (!matchesAttachment(file.filename, name))
+        throw new Error('The saved PDF filename does not match the attachment.');
       const body = readPdf(name);
       if (expectedBody && !body.equals(expectedBody))
         throw new Error('The saved PDF differs from the download. Please retry sync.');

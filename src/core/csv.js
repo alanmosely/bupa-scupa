@@ -4,6 +4,7 @@ export function parseCsv(text) {
   let field = '';
   let row = [];
   let inQ = false;
+  let closed = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (inQ) {
@@ -11,21 +12,31 @@ export function parseCsv(text) {
         if (text[i + 1] === '"') {
           field += '"';
           i++;
-        } else inQ = false;
+        } else {
+          inQ = false;
+          closed = true;
+        }
       } else field += c;
-    } else if (c === '"') inQ = true;
-    else if (c === ',') {
+    } else if (c === ',') {
       row.push(field);
+      closed = false;
       field = '';
-    } else if (c === '\n') {
-      row.push(field.replace(/\r$/, ''));
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field);
       rows.push(row);
       row = [];
+      closed = false;
       field = '';
+    } else if (closed) {
+      throw new Error('Unexpected text after a quoted CSV field.');
+    } else if (c === '"') {
+      if (field) throw new Error('Unexpected quote inside an unquoted CSV field.');
+      inQ = true;
     } else field += c;
   }
   if (field !== '' || row.length) {
-    row.push(field.replace(/\r$/, ''));
+    row.push(field);
     rows.push(row);
   }
   if (inQ) throw new Error('Unterminated quoted CSV field.');

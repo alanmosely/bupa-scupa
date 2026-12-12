@@ -1,7 +1,21 @@
+import { minorUnits, addUnits } from './money.js';
+import { loadHistory } from './history.js';
+import { readChecks } from './refresh.js';
+import { lastBackup } from './backup.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DATA, RAW, HEADERS, loadConfig, saveConfig, atomicWrite, ensureDir } from './util.js';
+import {
+  DATA,
+  RAW,
+  ARCHIVE,
+  HEADERS,
+  loadConfig,
+  saveConfig,
+  atomicWrite,
+  ensureDir,
+  checkArchivePath,
+} from './util.js';
 import { loadMaster, mergeRecords } from './merge.js';
 import { parseRawDir, parseStatementText, pdfToText } from './parse.js';
 import {
@@ -13,7 +27,14 @@ import {
   hasSupportingReview,
 } from './documents.js';
 import { emptyFollowUp, queryClaims, assessmentKey, assessmentReviewed } from './claims.js';
-import { loadWorkspace, storeFollowUp, saveView, removeView } from './workspace.js';
+import {
+  loadWorkspace,
+  markChangesSeen,
+  followUpVersion,
+  storeFollowUp,
+  saveView,
+  removeView,
+} from './workspace.js';
 import { validatePdf } from './safety.js';
 import { toCsv } from './csv.js';
 import { ScupaError } from './errors.js';
@@ -82,12 +103,15 @@ export function updateHousehold(edits) {
   return snapshot();
 }
 
+function readDiagnostics(archive = ARCHIVE) {
+  checkArchivePath(archive.parsed, archive);
+  return JSON.parse(fs.readFileSync(archive.parsed, 'utf8'));
+}
 export function archiveHelp() {
-  const file = path.join(DATA, 'parsed.json');
   let issues = [];
   const documents = [];
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const parsed = readDiagnostics();
     issues = Array.isArray(parsed.stats?.errors)
       ? parsed.stats.errors.filter((message) => typeof message === 'string').slice(0, 50)
       : [];
@@ -117,10 +141,10 @@ export function archiveHelp() {
   return { dataDir: DATA, issues, documents, lock: inspectLock() };
 }
 
-export function pendingClaims() {
+export function pendingClaims(archive = ARCHIVE) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(DATA, 'parsed.json'), 'utf8'));
-    const members = loadConfig().members;
+    const parsed = readDiagnostics(archive);
+    const members = loadConfig(archive).members;
     return Array.isArray(parsed.pending)
       ? parsed.pending.filter(
           (item) =>
@@ -193,13 +217,12 @@ function processIsAlive(pid) {
     return error.code !== 'ESRCH';
   }
 }
-const lockFile = path.join(DATA, '.scupa-lock');
-const recoveryFile = path.join(DATA, '.scupa-recovery');
 const recoveryOwner = /^\.scupa-recovery-(\d+)-[a-f0-9-]{36}$/;
 
 /** @param {string} file */
-function inspectOwner(file) {
+function inspectOwner(file, archive = ARCHIVE) {
   try {
+    checkArchivePath(file, archive);
     const value = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!Number.isSafeInteger(value.pid) || value.pid < 1 || typeof value.startedAt !== 'string') {
       return { state: 'unknown', recoverable: false };
@@ -213,7 +236,8 @@ function inspectOwner(file) {
 }
 
 /** @param {string} [ownMarker] */
-function inspectRecovery(ownMarker) {
+function inspectRecovery(ownMarker, archive = ARCHIVE) {
+  const { data: DATA, recoveryFile } = archive;
   try {
     // Older builds created an ownerless file at this path. Its owner cannot be verified.
     if (!fs.lstatSync(recoveryFile).isDirectory()) return { state: 'unknown', recoverable: false };
@@ -228,13 +252,14 @@ function inspectRecovery(ownMarker) {
   }
 }
 
-export function inspectLock() {
-  const recovery = inspectRecovery();
-  return recovery.state === 'unlocked' ? inspectOwner(lockFile) : recovery;
+export function inspectLock(archive = ARCHIVE) {
+  const recovery = inspectRecovery(undefined, archive);
+  return recovery.state === 'unlocked' ? inspectOwner(archive.lockFile, archive) : recovery;
 }
 
-export function recoverLock() {
-  ensureDir(DATA);
+export function recoverLock(archive = ARCHIVE) {
+  const { data: DATA, lockFile, recoveryFile } = archive;
+  ensureDir(DATA, archive);
   const ownerName = `.scupa-recovery-${process.pid}-${crypto.randomUUID()}`;
   const ownerFile = path.join(DATA, ownerName);
   const busy = () =>
@@ -252,7 +277,7 @@ export function recoverLock() {
       fs.rmSync(path.join(DATA, entry), { force: true });
     }
 
-    const guard = inspectRecovery(ownerName);
+    const guard = inspectRecovery(ownerName, archive);
     if (guard.recoverable) {
       fs.rmdirSync(recoveryFile);
       recovered = true;
@@ -269,7 +294,7 @@ export function recoverLock() {
       if (error.code === 'EEXIST') throw busy();
       throw error;
     }
-    const lock = inspectOwner(lockFile);
+    const lock = inspectOwner(lockFile, archive);
     if (lock.state === 'unlocked') return { recovered };
     if (!lock.recoverable)
       throw new ScupaError(
@@ -287,17 +312,31 @@ export function recoverLock() {
     }
   }
 }
-export function snapshot() {
-  const cfg = loadConfig();
-  const rows = loadMaster();
+export function acknowledgeChanges(count) {
+  if (count !== changeEvents().length)
+    throw new ScupaError(
+      'INVALID_INPUT',
+      'More changes arrived. Reopen the archive to review them.',
+    );
+  markChangesSeen(count);
+  return snapshot();
+}
+function changeEvents(archive = ARCHIVE) {
+  return loadHistory(archive).filter((item) => item.kind !== 'Source verified');
+}
+export function snapshot(archive = ARCHIVE) {
+  const events = changeEvents(archive);
+  const workspace = loadWorkspace(archive);
+  const cfg = loadConfig(archive);
+  const rows = loadMaster(archive.master, cfg.members, archive);
   /** @type {Record<string, {claimed: number, paid: number, claims: number}>} */
   const totals = {};
   for (const row of rows) {
     if (!row.currency || !row.paid_currency || !row.paid || !row.claimed) continue;
     for (const currency of new Set([row.currency, row.paid_currency])) {
       const t = (totals[currency] ??= { claimed: 0, paid: 0, claims: 0 });
-      if (currency === row.currency) t.claimed += Math.round(Number(row.claimed) * 100);
-      if (currency === row.paid_currency) t.paid += Math.round(Number(row.paid) * 100);
+      if (currency === row.currency) t.claimed = addUnits(t.claimed, minorUnits(row.claimed));
+      if (currency === row.paid_currency) t.paid = addUnits(t.paid, minorUnits(row.paid));
       t.claims++;
     }
   }
@@ -306,10 +345,13 @@ export function snapshot() {
     t.paid /= 100;
   }
   return {
-    workspace: loadWorkspace(),
-    pendingClaims: pendingClaims(),
+    lastBackup: lastBackup(archive),
+    workspace,
+    changeCount: events.length,
+    history: events.slice(-Math.max(150, events.length - (workspace.seenChanges || 0))).reverse(),
+    pendingClaims: pendingClaims(archive),
     schemaVersion: 1,
-    dataDir: DATA,
+    dataDir: archive.data,
     configured: !!Object.keys(cfg.members).length,
     members: cfg.members,
     rows,
@@ -318,9 +360,10 @@ export function snapshot() {
     awaiting: rows.filter((r) => /^No statement/i.test(r.status)).length,
   };
 }
-export function acquireLock() {
-  ensureDir(DATA);
-  if (inspectRecovery().recoverable) recoverLock();
+export function acquireLock(archive = ARCHIVE) {
+  const { data: DATA, lockFile, recoveryFile } = archive;
+  ensureDir(DATA, archive);
+  if (inspectRecovery(undefined, archive).recoverable) recoverLock(archive);
   if (fs.existsSync(recoveryFile))
     throw new ScupaError('BUSY', 'Archive recovery is in progress. Please try again shortly.');
   try {
@@ -342,18 +385,18 @@ export function acquireLock() {
   }
   return () => fs.unlinkSync(lockFile);
 }
-export function reparse({ dryRun = false, checkCancelled = () => {} } = {}) {
+export function reparse({ dryRun = false, checkCancelled = () => {}, archive = ARCHIVE } = {}) {
   checkCancelled();
-  if (!Object.keys(loadConfig().members).length)
+  if (!Object.keys(loadConfig(archive).members).length)
     throw new ScupaError('SETUP_REQUIRED', 'Set up your household first.');
-  const result = parseRawDir({ checkCancelled });
+  const result = parseRawDir({ checkCancelled, archive });
   if (result.fatalErrors.length)
     throw new ScupaError(
       'PARSE_FAILED',
       'Some statements could not be safely parsed. Your master records are unchanged. Open Archive help to review the affected files.',
     );
   checkCancelled();
-  const merged = mergeRecords(result.records, { dryRun });
+  const merged = mergeRecords(result.records, { dryRun, archive });
   const changes = {
     added: merged.added.map((record) =>
       Object.fromEntries(HEADERS.map((field) => [field, record[field] ?? ''])),
@@ -432,7 +475,7 @@ function knownClaim(claimRef) {
 }
 function relatedStatementDocuments(row) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(DATA, 'parsed.json'), 'utf8'));
+    const parsed = readDiagnostics();
     return (Array.isArray(parsed.documents) ? parsed.documents : []).filter(
       (document) =>
         document &&
@@ -455,9 +498,8 @@ export function claimDetails({ claimRef }) {
   let documentError = '';
   const files = new Map();
   try {
+    checkArchivePath(directory);
     if (fs.existsSync(directory)) {
-      if (fs.lstatSync(directory).isSymbolicLink())
-        throw new Error('Linked archive documents are not supported.');
       for (const name of currentClaimFiles(directory)) {
         const file = `${row.member}/${claimRef}/${name}`;
         files.set(file, documentHash(resolveClaimPdf(file)));
@@ -485,9 +527,17 @@ export function claimDetails({ claimRef }) {
       documentError = error.message;
     }
   }
-  const followUp = loadWorkspace().followUps[claimRef] || emptyFollowUp();
+  const workspace = loadWorkspace();
+  const saved = workspace.followUps[claimRef];
+  const followUp = saved || emptyFollowUp();
   return {
     row,
+    checkedAt: readChecks(row.member)[claimRef] || null,
+    history: loadHistory().filter(
+      (event) => event.member === row.member && event.claim_ref === claimRef,
+    ),
+    activity: (workspace.activity || []).filter((event) => event.claimRef === claimRef),
+    followUpVersion: followUpVersion(saved),
     followUp: {
       ...followUp,
       reviewed: assessmentReviewed(row, followUp),
@@ -496,6 +546,31 @@ export function claimDetails({ claimRef }) {
     documents,
     documentError,
   };
+}
+export function historicalStatement({ claimRef, file, sha256 }) {
+  const row = knownClaim(claimRef);
+  if (
+    !loadHistory().some(
+      (e) =>
+        e.claim_ref === claimRef &&
+        e.member === row.member &&
+        e.source &&
+        e.source.file === file &&
+        e.source.sha256 === sha256,
+    )
+  )
+    throw new ScupaError('INVALID_INPUT', 'Choose a recorded statement.');
+  const absolute = resolveClaimPdf(file, true);
+  if (documentHash(absolute) !== sha256)
+    throw new ScupaError('INVALID_INPUT', 'Statement has changed. Check your backup.');
+  validatePdf(fs.readFileSync(absolute));
+  if (
+    !parseStatementText(pdfToText(process.env.SCUPA_PDFTOTEXT, absolute), row.member).some(
+      (record) => record.claim_ref === claimRef,
+    )
+  )
+    throw new ScupaError('INVALID_INPUT', 'Statement does not contain this claim.');
+  return absolute;
 }
 export function claimDocumentPath({ claimRef, file, sha256 }) {
   const row = knownClaim(claimRef);
@@ -523,15 +598,19 @@ export function claimDocumentPath({ claimRef, file, sha256 }) {
   return absolute;
 }
 /** Caller holds the archive lock. */
-export function updateFollowUp({ claimRef, followUp }) {
+export function updateFollowUp({ claimRef, followUp, expectedVersion }) {
   const row = knownClaim(claimRef);
   if (followUp?.reviewed && followUp.assessmentKey !== assessmentKey(row))
     throw new ScupaError(
       'INVALID_INPUT',
       'This assessment has changed. Reopen the claim details before marking it reviewed.',
     );
-  storeFollowUp(claimRef, { ...followUp, assessmentKey: assessmentKey(row) });
-  return snapshot();
+  const version = storeFollowUp(
+    claimRef,
+    { ...followUp, assessmentKey: assessmentKey(row) },
+    expectedVersion,
+  );
+  return { ...snapshot(), followUpVersion: version };
 }
 export function saveClaimView({ name, query }) {
   saveView(name, query);
@@ -541,15 +620,15 @@ export function removeClaimView({ id }) {
   removeView(id);
   return snapshot();
 }
-export function status() {
-  const cfg = loadConfig();
+export function status(archive = ARCHIVE) {
+  const cfg = loadConfig(archive);
   return {
     schemaVersion: 1,
     configured: !!Object.keys(cfg.members).length,
-    dataDir: DATA,
+    dataDir: archive.data,
     members: Object.entries(cfg.members).map(([id, m]) => ({ id, displayName: m.displayName })),
-    claimCount: loadMaster().length,
+    claimCount: loadMaster(archive.master, cfg.members, archive).length,
     lastSync: cfg.lastSync || null,
-    locked: inspectLock().state !== 'unlocked',
+    locked: inspectLock(archive).state !== 'unlocked',
   };
 }

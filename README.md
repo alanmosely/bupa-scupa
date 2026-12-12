@@ -36,6 +36,19 @@ additional sorting. You can also sort with the column headings. The **Views** me
 lets you save and reuse these settings for this archive.
 **Export shown claims** exports the current results in the same order.
 
+## What's new in 0.4.0
+
+The 0.4.0 candidate adds a claim timeline, a persistent list of recent
+changes and a breakdown of the filtered claims by member, provider or month.
+Select a dashboard number or group to inspect the underlying claims. Shortfalls
+are prompts to compare an invoice with a statement. They do not establish a debt.
+
+Open **Archive options** to check the archive, create a verified backup or
+verify an existing one. **Restore a backup** in the footer creates a separate
+copy. Keep the entire backup private. See [archive and recovery](docs/ARCHIVE.md)
+for coverage and limitations. Read the [0.4.0 upgrade notes](docs/RELEASE_NOTES_0.4.0.md)
+before rechecking existing claims. The downloads below are for 0.3.4.
+
 ## Version 0.3.4
 
 [Download the 0.3.4 EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.3.4/bupa-scupa-x64.exe),

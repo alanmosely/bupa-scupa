@@ -146,9 +146,12 @@ fs.writeFileSync(
     ],
   }),
 );
+const executablePath = process.argv.includes('--packaged')
+  ? path.resolve(process.env.SCUPA_PACKAGE_DIR || 'dist', 'win-unpacked/BUPA SCUPA.exe')
+  : undefined;
 const launch = () =>
   electron.launch({
-    args: ['.'],
+    ...(executablePath ? { executablePath, args: [] } : { args: ['.'] }),
     env: {
       ...process.env,
       SCUPA_DATA_DIR: archive,
@@ -336,6 +339,19 @@ try {
   assert.match(await page.locator('#follow-up-summary').textContent(), /Notes saved/);
   await page.locator('#follow-up-details summary').click();
   assert.match(await page.locator('#follow-up-notes').inputValue(), /Called Bupa/);
+  await page.locator('#follow-up-notes').fill('Unsaved draft');
+  const competingEdit = await page.evaluate(async (claimRef) => {
+    const { result } = await window.scupa.call('claim-details', { claimRef });
+    return window.scupa.call('update-follow-up', {
+      claimRef,
+      expectedVersion: result.followUpVersion,
+      followUp: { ...result.followUp, notes: 'Saved in another window' },
+    });
+  }, partial);
+  assert.equal(competingEdit.ok, true);
+  await page.locator('#save-follow-up').click();
+  await page.getByText(/changed in another window/).waitFor();
+  assert.equal(await page.locator('#follow-up-notes').inputValue(), 'Unsaved draft');
   await page.locator('#close-claim').click();
   await page.locator('#view-menu summary').click();
   await page.locator('#remove-view').click();
@@ -359,6 +375,102 @@ try {
   await page.locator('#clear-filters').click();
   assert.equal(await page.locator('#claims tr').count(), 6);
   assert.deepEqual(fs.readFileSync(master), masterBefore);
+  await page.locator('#show-awaiting').click();
+  assert.equal(await page.locator('#claims tr').count(), 1);
+  await page.locator('#priorities button').last().click();
+  assert.equal(await page.locator('#claims tr').count(), 2);
+  await page.locator('#show-all').click();
+  await page.locator('#breakdowns summary').click();
+  await page.locator('#breakdown-body button').first().waitFor();
+  assert.equal(await page.locator('#breakdown-body tr').count(), 2);
+  await page.locator('#group-by').selectOption('month');
+  await page.locator('#breakdown-body button').filter({ hasText: '2026-09' }).click();
+  assert.equal(await page.locator('#date-to').inputValue(), '2026-09-30');
+  await page.locator('#show-all').click();
+  const destination = fs.mkdtempSync(path.resolve('.cache/smoke/verified-'));
+  await app.evaluate(({ dialog }, parent) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [parent] });
+  }, destination);
+  for (const id of ['check-archive', 'backup']) {
+    await page.locator('.archive-settings summary').click();
+    await page.locator('#' + id).click();
+    await page.locator('#backup-result').waitFor({ state: 'visible', timeout: 15000 });
+    assert.match(await page.locator('#backup-summary').textContent(), /6 claims/);
+    await page.locator('#close-backup').click();
+  }
+  const backup = path.join(destination, fs.readdirSync(destination)[0]);
+  await app.evaluate(
+    ({ dialog }, { backup, destination }) => {
+      const picks = [backup, backup, destination];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picks.shift()] });
+      dialog.showMessageBox = async (_win, options) => {
+        if (
+          options.title !== 'Restore a verified backup' ||
+          options.defaultId !== 0 ||
+          options.cancelId !== 0
+        )
+          throw new Error('Unsafe restore prompt.');
+        return { response: 1 };
+      };
+    },
+    { backup, destination },
+  );
+  await page.locator('.archive-settings summary').click();
+  await page.locator('#verify-backup').click();
+  await page.locator('#close-backup').click();
+  await page.locator('#restore-backup').click();
+  await page.locator('#backup-result').waitFor({ state: 'visible' });
+  const restored = await page.locator('#backup-location').textContent();
+  assert.ok(restored.startsWith(destination + path.sep));
+  assert.deepEqual(fs.readFileSync(path.join(restored, 'master', 'claims.csv')), masterBefore);
+  assert.deepEqual(
+    fs.readFileSync(path.join(restored, 'workspace.json')),
+    fs.readFileSync(path.join(archive, 'workspace.json')),
+  );
+  await page.locator('#close-backup').click();
+  assert.equal(await page.locator('#archive-path').textContent(), archive);
+  const large = fs.mkdtempSync(path.resolve('.cache/smoke/volume-'));
+  const largeExport = path.join(destination, 'all-claims.csv');
+  fs.copyFileSync(path.join(archive, 'household.json'), path.join(large, 'household.json'));
+  fs.mkdirSync(path.join(large, 'master'));
+  fs.writeFileSync(
+    path.join(large, 'master', 'claims.csv'),
+    toCsv(
+      Array.from({ length: 10000 }, (_, i) => claim(i + 1)),
+      HEADERS,
+    ),
+  );
+  await app.evaluate(
+    ({ dialog }, { large, largeExport }) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [large] });
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: largeExport });
+    },
+    { large, largeExport },
+  );
+  await page.locator('.archive-settings summary').click();
+  const start = Date.now();
+  await page.locator('#change-folder').click();
+  await page.waitForFunction(
+    () =>
+      document.getElementById('claim-count').textContent === '10000' &&
+      !document.getElementById('sync').disabled,
+  );
+  assert.equal(await page.locator('#claims tr').count(), 100);
+  console.log(
+    '10,000 synthetic claims loaded and first 100 rows displayed in ' +
+      (Date.now() - start) +
+      ' ms.',
+  );
+  await page.locator('#more-claims').click();
+  assert.equal(await page.locator('#claims tr').count(), 200);
+  await page.locator('#export').click();
+  await page.waitForFunction(() =>
+    document.getElementById('message').textContent.includes('10000'),
+  );
+  assert.equal(parseCsv(fs.readFileSync(largeExport, 'utf8')).length, 10000);
+  await page.locator('#search').fill('CL000101010000');
+  assert.equal(await page.locator('#claims tr').count(), 1);
+  assert.equal(await page.locator('#more-claims').isVisible(), false);
   assert.deepEqual(errors, []);
   console.log(
     `Claims desktop smoke passed: compact default controls, expandable filters and follow-ups, saved-view menu, details, PDF links, attention/review, persistence across restarts, missing-provider saved filters, column sort, matching CSV export, invalid ranges and 860px layout. Screenshots: ${screenshots}`,

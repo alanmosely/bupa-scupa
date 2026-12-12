@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { REF, OTHER } from './fixtures.js';
+import { REF, OTHER, syntheticPdf, statement } from './fixtures.js';
 import { BUPA_ORIGIN, HEADERS, CLAIM_STATUS } from '../src/core/model.js';
 import { toCsv } from '../src/core/csv.js';
 
@@ -23,6 +23,7 @@ function fixture(
     olderUnseen = false,
     emptyClaims = false,
     historicalForeign = false,
+    recoveryChange = '',
     navigationFailure = null,
   } = {},
 ) {
@@ -75,6 +76,7 @@ function fixture(
     signIns = 0;
   const confirmations = [];
   const detailRequests = [];
+  const downloads = [];
   const navigationFailures = [];
   const page = {
     url: () => url,
@@ -123,7 +125,9 @@ function fixture(
           const claimId = selected === 'holder' || (wrongRecovery && signIns) ? REF : OTHER;
           const refs = emptyClaims
             ? []
-            : claimId === REF && olderUnseen
+            : claimId === REF &&
+                (olderUnseen ||
+                  (expiry === 'download' && !(signIns && recoveryChange === 'removed')))
               ? [REF, OLDER_UNSEEN]
               : [claimId];
           if (historicalForeign && selected === 'second' && (!expiry || signIns))
@@ -137,7 +141,19 @@ function fixture(
         detailRequests.push(new URL(argument, BUPA_ORIGIN).searchParams.get('claimId'));
         return { status: 200, url: BUPA_ORIGIN + argument, html: 'no attachments' };
       }
-      if (argument?.html === 'no attachments') return [];
+      if (argument?.html === 'no attachments') {
+        if (expiry !== 'download' || argument.claimId !== REF) return [];
+        return ['one', 'two', 'three'].map((id) => ({
+          href:
+            BUPA_ORIGIN +
+            '/api/sitecore/Plan/DownloadFile?fileId=' +
+            (signIns && id === 'one' && recoveryChange === 'replaced' ? 'replacement' : id) +
+            '&session=' +
+            signIns,
+          kind: 'statement',
+          label: id,
+        }));
+      }
       if (typeof argument === 'string') return JSON.parse(argument);
       return [
         { href: '/plan', text: 'Manage Plan' },
@@ -154,7 +170,25 @@ function fixture(
       launchBrowser: async (settings) => {
         assert.equal(settings.headless, false);
         return {
-          newContext: async () => ({ newPage: async () => page }),
+          newContext: async () => ({
+            newPage: async () => page,
+            request: {
+              get: async (href) => {
+                const params = new URL(href).searchParams;
+                const id = params.get('fileId');
+                downloads.push(id + '/' + params.get('session'));
+                const expire = expiry === 'download' && id === 'two' && !expired;
+                if (expire) expired = true;
+                return {
+                  status: () => (expire ? 401 : 200),
+                  headers: () => ({}),
+                  url: () => href,
+                  body: async () => syntheticPdf(statement()),
+                  dispose: async () => {},
+                };
+              },
+            },
+          }),
           close: async () => {
             closed = true;
           },
@@ -189,6 +223,7 @@ function fixture(
       },
     },
     detailRequests,
+    downloads,
     confirmations,
     navigationFailures,
     verifyClosed: () => assert.equal(closed, true),
@@ -331,4 +366,43 @@ test('normal sync archives an older untracked reference only after verifying the
   );
   assert.equal(after.find((row) => row.claim_ref === OLDER_UNSEEN)?.member, 'holder');
   assert.equal(after.find((row) => row.claim_ref === OLDER_UNSEEN)?.status, CLAIM_STATUS.awaiting);
+});
+
+test('manual recovery refreshes document URLs and rechecks every remaining claim', async () => {
+  const directory = path.join(RAW, 'holder', REF);
+  const current = path.join(directory, 'current.json');
+  fs.mkdirSync(directory, { recursive: true });
+  atomicWrite(current, JSON.stringify({ schemaVersion: 1, files: [] }));
+  const replaced = fixture('download', { recoveryChange: 'replaced' });
+  await assert.rejects(fetchHousehold({ ...replaced.options, fullRefresh: true }), {
+    code: 'PROFILE_CHANGED',
+  });
+  replaced.verify();
+  assert.deepEqual(replaced.detailRequests, [REF, REF]);
+  assert.deepEqual(replaced.downloads, ['one/0', 'two/0']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(current, 'utf8')).files, []);
+  assert.ok(fs.existsSync(path.join(directory, 'statement_1_one.pdf')));
+
+  const removed = fixture('download', { recoveryChange: 'removed' });
+  await assert.rejects(fetchHousehold({ ...removed.options, fullRefresh: true }), {
+    code: 'PROFILE_CHANGED',
+  });
+  removed.verify();
+  assert.deepEqual(
+    removed.detailRequests,
+    [REF, REF],
+    'Do not request a claim removed after login',
+  );
+  assert.deepEqual(removed.downloads, ['one/0', 'two/0', 'two/1', 'three/1']);
+  assert.equal(JSON.parse(fs.readFileSync(current, 'utf8')).files.length, 3);
+
+  const unchanged = fixture('download');
+  const result = await fetchHousehold({ ...unchanged.options, fullRefresh: true });
+  unchanged.verify();
+  assert.deepEqual(unchanged.downloads, ['one/0', 'two/0', 'two/1', 'three/1']);
+  assert.deepEqual(unchanged.detailRequests, [REF, REF, OLDER_UNSEEN, OTHER]);
+  assert.deepEqual(
+    result.map((member) => member.claims),
+    [2, 1],
+  );
 });

@@ -30,7 +30,18 @@ For a source checkout: `node src/agent.js status --data-dir "D:\PrivateArchive"`
 Source commands write a single JSON response to stdout and use the exit codes
 listed by `schema`. Do not parse progress messages as results.
 
+For an invalid command line, SCUPA writes an error file only when the archive
+and output paths are unambiguous and the destination is safe. If the output
+file cannot be reserved, the source command still returns JSON on stdout.
+
 ## Commands
+
+Version 0.4.0 keeps the v1 response schemas. A normal
+sync can revisit up to eight additional older claims per member to check on
+follow-ups and rotate coverage. A parse defers conflicting assessments that
+cannot be ordered from payment dates. Committed imports record local source
+hashes and history. Dry runs leave the master and its history unchanged.
+Backup, restore and personal follow-up actions remain desktop-only.
 
 Recognised Bupa statements import automatically when their amounts and currencies
 pass validation. Unfamiliar, unreadable or ambiguous documents defer only the

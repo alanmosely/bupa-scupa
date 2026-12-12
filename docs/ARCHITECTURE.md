@@ -3,17 +3,20 @@
 SCUPA is a small JavaScript application with one shared claims engine. It has no
 server, database service, AI integration or runtime package installation.
 
-| Location                                           | Responsibility                                                                   |
-| -------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `src/core/model.js`, `src/version.js`              | Canonical fields, statuses, portal origin, documented data types and version     |
-| `src/core/portal.js`, `safety.js`                  | Headed browser, navigation, identity checks, retries and immutable PDF revisions |
-| `src/core/parse.js`                                | PDF text extraction and statement interpretation                                 |
-| `src/core/merge.js`, `csv.js`, `util.js`           | Validation, canonical CSV, backups, reports and atomic writes                    |
-| `src/core/service.js`                              | Household operations, archive snapshots, locks, recovery and exports             |
-| `src/agent.js`, `agent-schema.js`                  | Versioned commands, output reservation, JSON responses and progress schemas      |
-| `src/desktop/main.cjs`, `preload.cjs`, `worker.js` | Electron lifecycle, validated IPC and cancellable operations                     |
-| `src/ui/`                                          | Local HTML/CSS interface; DOM and preload types in `dom.d.ts`                    |
-| `scripts/`, `test/`                                | Reproducible packaging, privacy checks and synthetic regression tests            |
+| Location                                                             | Responsibility                                                                                        |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `src/core/model.js`, `src/version.js`                                | Canonical fields, statuses, portal origin, documented data types and version                          |
+| `src/core/portal.js`, `portal-pages.js`, `refresh.js`                | Verified sync orchestration, manual session recovery, member navigation and bounded refresh selection |
+| `src/core/download.js`, `safety.js`                                  | Download transports, validation, identity checks, retries and immutable PDF revisions                 |
+| `src/core/parse.js`, `extract.js`, `statements.js`, `assessments.js` | Archive scanning, Xpdf, layout interpretation and conflict handling                                   |
+| `src/core/money.js`, `claims.js`                                     | Integer minor units, attention criteria, filters and grouped totals                                   |
+| `src/core/history.js`, `backup.js`                                   | Assessment history, source hashes, archive checks and verified separate-copy restore                  |
+| `src/core/merge.js`, `csv.js`, `util.js`                             | Validation, canonical CSV, backups, reports and atomic writes                                         |
+| `src/core/service.js`                                                | Household operations, archive snapshots, locks, recovery and exports                                  |
+| `src/agent.js`, `agent-schema.js`                                    | Versioned commands, output reservation, JSON responses and progress schemas                           |
+| `src/desktop/main.cjs`, `preload.cjs`, `worker.js`                   | Electron lifecycle, validated IPC and cancellable operations                                          |
+| `src/ui/`                                                            | Local HTML/CSS interface; DOM and preload types in `dom.d.ts`                                         |
+| `scripts/`, `test/`                                                  | Reproducible packaging, privacy checks and synthetic regression tests                                 |
 
 ## Data flow and boundaries
 
@@ -28,10 +31,13 @@ bundled or downloaded. Each launch uses a temporary profile and a new context;
 personal browser sessions are never attached. Electron remains the local UI.
 
 After every attachment for a claim downloads successfully, `current.json` records
-that claim's current PDF filenames atomically. Parsing excludes historical files
+that claim's current PDF filenames and SHA-256 hashes atomically. Parsing excludes historical files
 from that claim, so a restored original can supersede a later archived revision.
-Legacy folders without this metadata retain date/mtime selection until fetched
-again. Full refresh revisits every portal claim, bypassing only the incremental
+Legacy folders without this metadata contribute every candidate. Selection groups
+all statements for a reference across folders. A strictly later payment date can
+supersede an earlier one. Incompatible candidates tied at the latest date or
+without reliable ordering defer that claim. Filesystem timestamps do not rank
+assessments. Full refresh revisits every portal claim, bypassing the incremental
 date filter; manual login and member verification stay the same.
 
 Parsing returns records with structured errors and human-readable warnings.
@@ -53,10 +59,25 @@ its first import. Existing archives keep their configured member IDs and names;
 discovery does not silently add, remove or reassign existing members. A manual
 setup fallback handles unsupported portal layouts.
 
-Core archive paths are resolved at module import. Each desktop operation runs in
-a new worker with its selected archive in the environment; each CLI invocation
-uses one archive. Do not reuse a loaded core module to switch archives in-process.
+The local agent passes an immutable archive context to locks, snapshots,
+parsing and merging. Backup inspection uses separate contexts for the source
+and copy. Desktop commands still run in a fresh worker with an archive-scoped
+default for interactive operations. Never switch worker defaults mid-operation.
 The renderer cannot choose arbitrary executable paths or access Node APIs.
+
+During a parse, the extraction cache keys on PDF SHA-256, reader and parser
+version. The text cache is bounded and discarded after the run. Each member's
+parsed records are separate. Every file still goes through classification and
+review checks. A recheck always reads the PDFs again.
+
+Assessment history shares the master replacement journal. The journal can
+replay history and a pending report using the same batch identifier without
+duplicating the change. Follow-up activity is saved with the workspace.
+Historical links require a recorded source, member boundary checks, a matching
+hash, a valid PDF and a fresh check for the reference in the statement.
+Backup and restore destinations come from native dialogs in the main process.
+The copy routine walks actual entries, rejects links and verifies the destination
+inventory separately. Manifest filenames never choose a copy destination.
 
 The portable EXE is built through electron-builder's supported `nsis.script`
 option using `scripts/portable.nsi`. Its native temporary-file reservation remains

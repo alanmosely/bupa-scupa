@@ -75,6 +75,32 @@ try {
   assert.equal(await page.locator('#setup-archive-path').textContent(), archive);
   assert.match(await page.locator('#setup').textContent(), /does\s+not encrypt/i);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+  // Simulate a stale dialog result with no worker or sign-in active. Escape
+  // must never carry an earlier decision into the next member check.
+  await page.locator('#confirmation').evaluate((dialog) => {
+    dialog.returnValue = 'accept';
+  });
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('scupa:progress', {
+      type: 'confirm',
+      displayName: 'Example Person',
+      memberId: 'demo',
+      claimCount: 1,
+    });
+  });
+  await page.locator('#confirmation').waitFor({ state: 'visible' });
+  assert.equal(
+    await page.locator('#confirmation').evaluate((dialog) => dialog.returnValue),
+    'cancel',
+  );
+  await page.keyboard.press('Escape');
+  await page.locator('#confirmation').waitFor({ state: 'hidden' });
+  assert.notEqual(
+    await page.locator('#confirmation').evaluate((dialog) => dialog.returnValue),
+    'accept',
+  );
+  await page.getByText('No confirmation is pending.', { exact: true }).waitFor();
+  assert.equal(fs.existsSync(path.join(archive, 'household.json')), false);
   await page.locator('#setup summary').click();
   await page.locator('#names').fill('Example Person\nSecond Person');
   await page.locator('#save-setup').click();
@@ -99,7 +125,22 @@ try {
   );
   assert.equal(await page.locator('#help-issues > li').count(), 0);
   await page.locator('#close-help').click();
+  await page.locator('#activity-heading').click();
+  await page.locator('#recent-events button').first().click();
+  await page.locator('#timeline summary').first().click();
+  const source = page.locator('#timeline-events button').first();
+  await source.click();
+  await page.waitForFunction(() => !document.querySelector('#timeline-events button').disabled);
+  assert.equal(
+    await app.evaluate(() => globalThis.openedPdf),
+    path.join(directory, 'statement_1_demo.pdf'),
+  );
+  await page.locator('#close-claim').click();
+  await page.locator('#seen-changes').click();
+  await page.locator('#seen-changes').waitFor({ state: 'hidden' });
+  await page.locator('#activity-heading').click();
   await app.evaluate(() => {
+    globalThis.openedPdf = '';
     globalThis.reviewAnswer = 1;
   });
   await page.getByText('Done. 1 claims added, 0 updated.').waitFor();
@@ -430,6 +471,8 @@ try {
   await page.waitForFunction(() => !document.getElementById('sync').disabled);
   assert.equal(await page.locator('#setup-archive-path').textContent(), invalidArchive);
   assert.equal(await page.locator('#message').isVisible(), false);
+  await page.locator('#setup summary').click();
+  await page.locator('#names').fill('Unsaved Example');
   await recoveryApp.evaluate(({ dialog }, archive) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [archive] });
   }, archive);
@@ -442,6 +485,7 @@ try {
   );
   assert.equal(await page.locator('#message').isVisible(), false);
   assert.equal(await page.locator('#claim-count').textContent(), '2');
+  assert.equal(await page.locator('#names').inputValue(), '');
   assert.equal(
     JSON.parse(
       fs.readFileSync(

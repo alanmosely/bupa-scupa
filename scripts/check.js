@@ -25,19 +25,30 @@ export const top = [
   '.prettierignore',
 ];
 export function files(root = process.cwd()) {
-  const result = top.filter((f) => fs.existsSync(path.join(root, f)));
+  const present = (file, directory = false) => {
+    const stat = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+    if (!stat) return false;
+    if (stat.isSymbolicLink()) throw new Error('Do not package symbolic links: ' + file);
+    if (directory ? !stat.isDirectory() : !stat.isFile())
+      throw new Error('Unexpected public path type: ' + file);
+    return true;
+  };
+  const result = top.filter((file) => present(file));
   const walk = (p) => {
     for (const entry of fs.readdirSync(path.join(root, p), { withFileTypes: true })) {
       if (entry.isSymbolicLink())
         throw new Error('Do not package symbolic links: ' + path.join(p, entry.name));
       const name = path.join(p, entry.name);
       if (entry.isDirectory()) walk(name);
-      else result.push(name);
+      else if (entry.isFile()) result.push(name);
+      else throw new Error('Unexpected public path type: ' + name);
     }
   };
-  for (const directory of roots) if (fs.existsSync(path.join(root, directory))) walk(directory);
+  for (const directory of roots) if (present(directory, true)) walk(directory);
   return result;
 }
+export const privateMetadata =
+  /(?:^|[/\\])(?:household(?:-[^/\\]+)?|history|verification|last-backup|last-checked|parsed|workspace|current|manifest|document-reviews|download-progress|archive-location|claims\.csv\.pending-report)\.json$/i;
 export function checkPublicPath(file) {
   const normal = file.replaceAll('\\', '/');
   if (
@@ -55,7 +66,7 @@ export function checkPublicPath(file) {
           'household-backups',
         ].includes(part.toLowerCase()),
       ) ||
-    /(?:^|\/)(?:household|parsed|workspace)\.json$/i.test(normal) ||
+    privateMetadata.test(normal) ||
     /\.(?:pdf|csv|bak|log|tmp)$/i.test(normal)
   )
     throw new Error('Private archive material found: ' + file);
@@ -70,10 +81,10 @@ export function checkPublicPath(file) {
   }
 }
 export function checkContent(file, content) {
-  if (/[A-Z]:[\\/]Users[\\/](?!Example\b)/i.test(content))
+  if (/[A-Z]:[\\/]+Users[\\/]+(?![\\/]|Example\b)/i.test(content))
     throw new Error('Personal machine path found: ' + file);
-  for (const ref of content.match(/CL\d{12}/g) || [])
-    if (!ref.startsWith('CL000101'))
+  for (const ref of content.match(/CL\d{12}/gi) || [])
+    if (!ref.toUpperCase().startsWith('CL000101'))
       throw new Error('Non-synthetic claim reference found: ' + file);
   if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/.test(content))
     throw new Error('Private key found: ' + file);

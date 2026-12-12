@@ -1,15 +1,18 @@
+import { minorUnits } from './money.js';
+import { appendHistory, loadHistory, nextEvents } from './history.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { parseCsv, toCsv } from './csv.js';
 import { CLAIM_STATUS } from './model.js';
 import {
+  ARCHIVE,
   MASTER,
-  REPORTS,
   HEADERS,
   loadConfig,
   memberOrder,
   ensureDir,
+  checkArchivePath,
   todayIso,
   nowStamp,
   atomicWrite,
@@ -21,7 +24,7 @@ const STATUS_CANON = new Map(
 const validAmount = (value) =>
   typeof value === 'string' &&
   /^-?\d+(?:\.\d{1,2})?$/.test(value) &&
-  Number.isSafeInteger(Math.round(Number(value) * 100));
+  Number.isSafeInteger(minorUnits(value));
 const validCurrency = (value) => value === 'GBP' || value === 'EUR';
 
 export function normalizeRow(row) {
@@ -34,9 +37,10 @@ export function normalizeRow(row) {
   return row;
 }
 
-export function loadMaster(masterPath = MASTER) {
+export function loadMaster(masterPath = MASTER, members = loadConfig().members, archive = ARCHIVE) {
+  checkArchivePath(masterPath, archive);
   if (!fs.existsSync(masterPath)) return [];
-  const text = fs.readFileSync(masterPath, 'utf8');
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(masterPath));
   const header = text.replace(/^\ufeff/, '').split(/\r?\n/)[0];
   const supported = [
     HEADERS,
@@ -47,7 +51,17 @@ export function loadMaster(masterPath = MASTER) {
   if (!supported.some((fields) => header === fields.join(',')))
     throw new Error('Unexpected master CSV schema. Records have not been changed.');
   const rows = parseCsv(text).map(normalizeRow);
+  const refs = new Set();
   for (const row of rows) {
+    if (
+      !/^CL\d{12}$/.test(row.claim_ref) ||
+      !Object.hasOwn(members, row.member) ||
+      refs.has(row.claim_ref)
+    )
+      throw new Error(
+        'Invalid or duplicate master claim or unknown member. Records have not been changed.',
+      );
+    refs.add(row.claim_ref);
     if (!STATUS_CANON.has(row.status.toLowerCase()))
       throw new Error('Invalid status in master CSV. Records have not been changed.');
     if (
@@ -67,12 +81,7 @@ export function loadMaster(masterPath = MASTER) {
 }
 
 const isStubStatus = (s) => /^no statement in portal/i.test(s || '');
-const nearly = (a, b) => {
-  const [x, y] = [parseFloat(a), parseFloat(b)];
-  if (Number.isNaN(x) && Number.isNaN(y)) return true;
-  if (Number.isNaN(x) || Number.isNaN(y)) return false;
-  return Math.abs(x - y) < 0.005;
-};
+const sameAmount = (a, b) => minorUnits(a) === minorUnits(b);
 
 const appendNote = (existing, note) => (existing ? `${existing} | ${note}` : note);
 const csvHash = (csv) => (csv === null ? null : createHash('sha256').update(csv).digest('hex'));
@@ -80,15 +89,17 @@ const reportWarning =
   'The change report is pending. Check that the reports folder is writable, then recheck saved PDFs to save it.';
 
 /** @param {string} journal @param {string | null} masterHash @param {string} reportsDir */
-function finishChangeReport(journal, masterHash, reportsDir) {
-  if (!fs.existsSync(journal)) return true;
+function finishChangeReport(journal, masterHash, reportsDir, archive) {
   try {
-    const { previous, next, name, summary } = JSON.parse(fs.readFileSync(journal, 'utf8'));
+    checkArchivePath(journal, archive);
+    if (!fs.existsSync(journal)) return true;
+    const { previous, next, name, summary, events } = JSON.parse(fs.readFileSync(journal, 'utf8'));
     if (!/^changes_[\d-]+_[a-f0-9-]{36}\.md$/.test(name) || typeof summary !== 'string')
       return false;
     if (masterHash === next) {
       // The same destination also makes a retry after a crash during cleanup idempotent.
-      atomicWrite(path.join(reportsDir, name), summary);
+      if (events !== undefined) appendHistory(name, events, archive);
+      atomicWrite(path.join(reportsDir, name), summary, archive);
     } else if (masterHash !== previous) {
       return false;
     }
@@ -113,25 +124,17 @@ function assessmentNotes(notes = '') {
 }
 export function mergeRecords(
   records,
-  { masterPath = MASTER, reportsDir = REPORTS, dryRun = false } = {},
+  {
+    archive = ARCHIVE,
+    masterPath = archive.master,
+    reportsDir = archive.reports,
+    dryRun = false,
+  } = {},
 ) {
   if (!Array.isArray(records))
     throw new Error('Parsed records must be an array — refusing to rewrite master');
-  const cfg = loadConfig();
-  const rows = loadMaster(masterPath);
-  const refs = new Set();
-  for (const row of rows) {
-    if (
-      !/^CL\d{12}$/.test(row.claim_ref) ||
-      !Object.hasOwn(cfg.members, row.member) ||
-      refs.has(row.claim_ref)
-    ) {
-      throw new Error(
-        `Invalid or duplicate master claim ${row.claim_ref} — refusing to rewrite master`,
-      );
-    }
-    refs.add(row.claim_ref);
-  }
+  const cfg = loadConfig(archive);
+  const rows = loadMaster(masterPath, cfg.members, archive);
   const byRef = new Map(rows.map((r) => [r.claim_ref, r]));
   const added = [];
   const updated = [];
@@ -203,7 +206,7 @@ export function mergeRecords(
 
     const diffs = [];
     for (const f of ['claimed', 'paid']) {
-      if (!nearly(existing[f], rec[f])) diffs.push({ field: f, from: existing[f], to: rec[f] });
+      if (!sameAmount(existing[f], rec[f])) diffs.push({ field: f, from: existing[f], to: rec[f] });
     }
     // Identity and audit notes stay intact. Missing metadata does not erase known values.
     for (const f of [
@@ -263,14 +266,20 @@ export function mergeRecords(
     const previous = csvHash(previousCsv);
     const journal = `${masterPath}.pending-report.json`;
     const csv = toCsv(sorted, HEADERS);
-    reportPending = !finishChangeReport(journal, previous, reportsDir);
+    reportPending = !finishChangeReport(journal, previous, reportsDir, archive);
+    const events =
+      masterPath === archive.master
+        ? nextEvents(records, added, updated, loadHistory(archive))
+        : [];
+    if (csv === previousCsv && events.length && !reportPending)
+      appendHistory(randomUUID(), events, archive);
     if (csv !== previousCsv) {
       if (reportPending)
         throw new Error(
           'A previous change report is pending. Check the reports folder before saving more changes.',
         );
       const backupDir = path.join(path.dirname(masterPath), 'backups');
-      ensureDir(backupDir);
+      ensureDir(backupDir, archive);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       if (previousCsv !== null)
         fs.copyFileSync(
@@ -279,12 +288,16 @@ export function mergeRecords(
           fs.constants.COPYFILE_EXCL,
         );
       const next = csvHash(csv);
-      if (added.length || updated.length) {
+      if (added.length || updated.length || events.length) {
         const name = `changes_${nowStamp()}_${randomUUID()}.md`;
-        atomicWrite(journal, JSON.stringify({ previous, next, name, summary }));
+        atomicWrite(
+          journal,
+          JSON.stringify({ previous, next, name, summary, ...(events.length ? { events } : {}) }),
+          archive,
+        );
       }
-      atomicWrite(masterPath, csv);
-      reportPending = !finishChangeReport(journal, next, reportsDir);
+      atomicWrite(masterPath, csv, archive);
+      reportPending = !finishChangeReport(journal, next, reportsDir, archive);
     }
   }
 

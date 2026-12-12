@@ -93,22 +93,71 @@
         <div class="stats">
           <article>
             <p>Total claims</p>
-            <strong id="claim-count">0</strong><small>All household members</small>
+            <button class="metric" id="show-all" aria-label="Show all claims">
+              <strong id="claim-count">0</strong></button
+            ><small>All household members</small>
           </article>
           <article>
             <p>Awaiting statements</p>
-            <strong id="awaiting-count">0</strong><small>Rechecked at every sync</small>
+            <button class="metric" id="show-awaiting" aria-label="Show claims awaiting statements">
+              <strong id="awaiting-count">0</strong></button
+            ><small>Rechecked at every sync</small>
           </article>
           <article class="wide">
             <p>Total paid</p>
-            <strong id="paid-total">—</strong><small>Each currency shown separately</small>
+            <button class="metric" id="show-payments" aria-label="Show claims with payments">
+              <strong id="paid-total">—</strong></button
+            ><small>Each currency shown separately</small>
           </article>
         </div>
+        <section class="insights" aria-label="Household overview">
+          <div id="priorities" class="quick-links" aria-label="Follow-up shortcuts"></div>
+          <details id="breakdowns">
+            <summary>Claim breakdown</summary>
+            <label
+              >Group shown claims by
+              <select id="group-by">
+                <option value="member">Household member</option>
+                <option value="month">Month received</option>
+                <option value="provider">Provider</option>
+              </select></label
+            >
+            <p>
+              Possible shortfalls compare same-currency partial and rejected claims. Check the
+              invoice and statement before assuming money is owed. Pending imports are excluded from
+              this comparison.
+            </p>
+            <div class="breakdown-scroll">
+              <table aria-label="Breakdown of shown claims">
+                <thead>
+                  <tr>
+                    <th>Group</th>
+                    <th>Claims</th>
+                    <th>Needs attention</th>
+                    <th>Claimed</th>
+                    <th>Paid</th>
+                    <th>Possible shortfall</th>
+                  </tr>
+                </thead>
+                <tbody id="breakdown-body"></tbody>
+              </table>
+            </div>
+          </details>
+          <details id="activity">
+            <summary id="activity-heading">Recent changes</summary>
+            <button id="seen-changes">Mark changes as seen</button>
+            <p>
+              Unseen changes and the latest 150 additions and reassessments across this archive.
+              Open a claim for its full recorded history.
+            </p>
+            <div id="recent-events"></div>
+          </details>
+        </section>
         <section class="panel records">
           <div class="section-title">
             <div>
               <h3>Claims</h3>
-              <p id="result-count">Your permanent local archive</p>
+              <p id="result-count" aria-live="polite">Your permanent local archive</p>
             </div>
             <button id="export">Export shown claims</button>
           </div>
@@ -222,12 +271,14 @@
               <tbody id="claims"></tbody>
             </table>
           </div>
+          <button id="more-claims" hidden>Show more claims</button>
           <p id="empty" class="empty">Your claims will appear here after your first sync.</p>
         </section>
         <section class="archive-line">
           <div>
             <strong>Archive location</strong>
             <p id="archive-path"></p>
+            <p id="backup-time"></p>
           </div>
           <div class="actions">
             <button id="open-folder">Open folder</button>
@@ -244,6 +295,9 @@
                   Refresh all claims
                 </button>
                 <button id="archive-help">Archive help</button>
+                <button id="check-archive">Check archive integrity</button>
+                <button id="backup">Create verified backup</button>
+                <button id="verify-backup">Verify a backup</button>
               </div>
             </details>
           </div>
@@ -254,11 +308,18 @@
           Independent utility for Bupa Global MembersWorld. Not affiliated with or endorsed by Bupa.
         </p>
         <div class="footer-meta">
-          <button id="privacy">Privacy and storage</button>
+          <button id="restore-backup">Restore a backup</button
+          ><button id="privacy">Privacy and storage</button>
           <span id="version"></span>
         </div>
       </footer>
     </main>
+    <dialog id="backup-result" aria-labelledby="backup-title">
+      <h3 id="backup-title"></h3>
+      <p id="backup-summary"></p>
+      <p id="backup-location"></p>
+      <div class="actions"><button id="close-backup" class="primary">Done</button></div>
+    </dialog>
     <dialog id="claim-dialog" class="claim-drawer" aria-labelledby="detail-provider">
       <div class="detail-heading">
         <div>
@@ -274,6 +335,7 @@
         <div><span>Claimed</span><strong id="detail-claimed"></strong></div>
         <div><span>Paid</span><strong id="detail-paid"></strong></div>
       </div>
+      <p id="last-checked"></p>
       <dl id="detail-fields" class="detail-fields"></dl>
       <section class="detail-section">
         <h4>Documents</h4>
@@ -283,6 +345,10 @@
       <details class="assessment-notes">
         <summary>Assessment and archive notes</summary>
         <p id="detail-notes"></p>
+      </details>
+      <details id="timeline" class="assessment-notes">
+        <summary>Claim timeline</summary>
+        <div id="timeline-events"></div>
       </details>
       <details id="follow-up-details" class="follow-up-section">
         <summary><span>Your follow-up</span><small id="follow-up-summary"></small></summary>

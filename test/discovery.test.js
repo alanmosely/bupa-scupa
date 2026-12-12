@@ -40,6 +40,19 @@ test('portal cards separate recognised relationship suffixes from names', () => 
 test('discovery refuses incomplete, ambiguous and foreign household metadata', () => {
   for (const [fields, links, empty] of [
     [profile, [], false],
+    [profile, [member], true],
+    [[...profile, { label: 'Full name', value: 'Different Person' }], [member], false],
+    [profile, [{ ...member, href: '/plan', memberCard: true }], false],
+    [profile, [{ ...member, href: '/plan?memberid=', memberCard: true }], false],
+    [profile, [{ ...member, href: '/plan?memberid=a&MemberId=b', memberCard: true }], false],
+    [
+      profile,
+      [
+        { ...member, href: '/plan?memberid=a', memberCard: true },
+        { text: 'Third Person', href: '/en/plan?memberid=a', memberCard: true },
+      ],
+      false,
+    ],
     [[], [member], false],
     [[...profile, { label: 'First name', value: 'Different' }], [member], false],
     [profile, [member, { ...member, text: 'Different Person' }], false],

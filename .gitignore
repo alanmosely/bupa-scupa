@@ -12,6 +12,17 @@ captures/
 household.json
 parsed.json
 workspace.json
+history.json
+verification.json
+last-backup.json
+last-checked.json
+household-*.json
+current.json
+manifest.json
+document-reviews.json
+download-progress.json
+archive-location.json
+claims.csv.pending-report.json
 *.pdf
 *.csv
 *.log

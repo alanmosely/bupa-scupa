@@ -1,7 +1,17 @@
 type Snapshot = ReturnType<typeof import('../core/service.js').snapshot>;
 type ParseResult = ReturnType<typeof import('../core/service.js').reparse>;
 type UiCommand<Options, Result> = { options: Options; result: Result };
+type BackupResult = ReturnType<typeof import('../core/backup.js').checkIntegrity> & {
+  folder?: string;
+  at?: string;
+};
 interface UiCommands {
+  'seen-changes': UiCommand<{ count: number }, Snapshot>;
+  backup: UiCommand<undefined, BackupResult | null>;
+  'check-archive': UiCommand<undefined, BackupResult | null>;
+  'restore-backup': UiCommand<undefined, BackupResult | null>;
+  'verify-backup': UiCommand<undefined, BackupResult | null>;
+  'open-history': UiCommand<{ claimRef: string; file: string; sha256: string }, undefined>;
   snapshot: UiCommand<undefined, Snapshot>;
   folder: UiCommand<undefined, Snapshot | null>;
   setup: UiCommand<{ names: string[] }, Snapshot>;
@@ -22,8 +32,8 @@ interface UiCommands {
     ReturnType<typeof import('../core/service.js').claimDetails>
   >;
   'update-follow-up': UiCommand<
-    { claimRef: string; followUp: import('../core/claims.js').FollowUp },
-    Snapshot
+    { claimRef: string; followUp: import('../core/claims.js').FollowUp; expectedVersion: string },
+    ReturnType<typeof import('../core/service.js').updateFollowUp>
   >;
   'save-view': UiCommand<{ name: string; query: import('../core/claims.js').ClaimQuery }, Snapshot>;
   'remove-view': UiCommand<{ id: string }, Snapshot>;
@@ -57,6 +67,31 @@ interface Window {
   };
 }
 interface UiElements {
+  'seen-changes': HTMLButtonElement;
+  'activity-heading': HTMLElement;
+  'more-claims': HTMLButtonElement;
+  'group-by': HTMLSelectElement;
+  breakdowns: HTMLDetailsElement;
+  activity: HTMLDetailsElement;
+  timeline: HTMLDetailsElement;
+  'timeline-events': HTMLElement;
+  'last-checked': HTMLElement;
+  'recent-events': HTMLElement;
+  priorities: HTMLElement;
+  'breakdown-body': HTMLElement;
+  'show-all': HTMLButtonElement;
+  'show-payments': HTMLButtonElement;
+  'show-awaiting': HTMLButtonElement;
+  'restore-backup': HTMLButtonElement;
+  'verify-backup': HTMLButtonElement;
+  backup: HTMLButtonElement;
+  'check-archive': HTMLButtonElement;
+  'backup-time': HTMLElement;
+  'backup-result': HTMLDialogElement;
+  'backup-title': HTMLElement;
+  'backup-summary': HTMLElement;
+  'backup-location': HTMLElement;
+  'close-backup': HTMLButtonElement;
   sync: HTMLButtonElement;
   'full-sync': HTMLButtonElement;
   'last-sync': HTMLElement;

@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import yauzl from 'yauzl';
 import * as asar from '@electron/asar';
-import { files, checkProject, checkContent } from './check.js';
+import { files, checkProject, privateMetadata } from './check.js';
 import { VERSION } from '../src/version.js';
 import { verifyFfmpegSource } from './ffmpeg-source.js';
 
@@ -44,7 +44,8 @@ async function entries(file, visit) {
     });
   });
 }
-const sourceFiles = new Set(files().map((file) => file.replaceAll(path.sep, '/')));
+const publicFiles = files().map((file) => file.replaceAll(path.sep, '/'));
+const sourceFiles = new Set(publicFiles);
 await entries(`dist/bupa-scupa-${VERSION}-source.zip`, (name, content) => {
   const prefix = `bupa-scupa-${VERSION}/`;
   assert.ok(name.startsWith(prefix));
@@ -56,32 +57,59 @@ assert.equal(sourceFiles.size, 0, 'Source ZIP contains every public file');
 const unpacked = 'dist/win-unpacked';
 await verifyFfmpegSource(path.join(unpacked, 'resources/ffmpeg'), unpacked);
 const archive = path.join(unpacked, 'resources/app.asar');
-assert.equal(
-  hash(asar.extractFile(archive, 'NOTICE')),
-  hash(fs.readFileSync('NOTICE')),
-  'Stale packaged third-party notices',
-);
+// Electron Builder omits declaration files. It also rewrites package.json.
+const applicationFiles = new Set([
+  ...publicFiles.filter((file) => file.startsWith('src/') && !file.endsWith('.d.ts')),
+  'assets/icon.ico',
+  'LICENSE',
+  'NOTICE',
+  'AGENT_API.md',
+  'PRIVACY.md',
+]);
 for (const name of asar.listPackage(archive)) {
   assert.ok(
     !/(?:^|[/\\])(?:data|private|raw|master|reports|test|\.cache)(?:[/\\]|$)/i.test(name),
     'Private/development path in app: ' + name,
   );
-  assert.ok(!/(?:household|parsed|workspace)\.json$/i.test(name), 'Private config in app');
-  if (/^[/\\]src[/\\]/.test(name) && /\.(?:js|cjs|html|css|ts)$/.test(name)) {
-    const relative = name.slice(1).replaceAll('\\', '/');
-    const content = asar.extractFile(archive, path.normalize(relative));
-    checkContent(relative, content.toString('utf8'));
+  assert.ok(!privateMetadata.test(name), 'Private config in app: ' + name);
+  const relative = name.slice(1).replaceAll('\\', '/');
+  if (relative.startsWith('node_modules/')) {
     assert.equal(
-      hash(content),
-      hash(fs.readFileSync(relative)),
-      'Stale packaged application file: ' + relative,
+      relative.split('/')[1],
+      'playwright-core',
+      'Unexpected bundled module: ' + relative,
     );
+    continue;
   }
+  if (relative === 'package.json') continue;
+  if (asar.statFile(archive, path.normalize(relative)).files) continue;
+  assert.ok(applicationFiles.delete(relative), 'Unexpected packaged application file: ' + relative);
+  assert.equal(
+    hash(asar.extractFile(archive, path.normalize(relative))),
+    hash(fs.readFileSync(relative)),
+    'Stale packaged application file: ' + relative,
+  );
 }
+assert.equal(
+  applicationFiles.size,
+  0,
+  'Missing application files: ' + [...applicationFiles].join(', '),
+);
 const packaged = JSON.parse(asar.extractFile(archive, 'package.json').toString());
 assert.equal(packaged.version, VERSION);
-for (const name of ['LICENSE', 'NOTICE', 'ThirdPartyNotices.txt'])
-  assert.ok(asar.extractFile(archive, path.join('node_modules', 'playwright-core', name)).length);
+assert.equal(packaged.main, pkg.main);
+assert.deepEqual(packaged.dependencies, pkg.dependencies);
+const playwright = path.join('node_modules', 'playwright-core');
+const bundled = JSON.parse(
+  asar.extractFile(archive, path.join(playwright, 'package.json')).toString(),
+);
+assert.equal(bundled.version, pkg.dependencies['playwright-core']);
+for (const name of ['LICENSE', 'NOTICE', 'ThirdPartyNotices.txt']) {
+  const file = path.join(playwright, name);
+  const content = asar.extractFile(archive, file);
+  assert.ok(content.length, 'Empty Playwright notice: ' + name);
+  assert.equal(hash(content), hash(fs.readFileSync(file)), 'Stale Playwright notice: ' + name);
+}
 const required = [
   'LICENSE.electron.txt',
   'LICENSES.chromium.html',
@@ -112,20 +140,24 @@ assert.equal(
 );
 assert.deepEqual(pdfBuild.optionalLibraries, []);
 const zipPaths = new Set();
+for (const entry of fs.readdirSync(unpacked, { recursive: true, withFileTypes: true })) {
+  if (entry.isDirectory()) continue;
+  const file = path.join(entry.parentPath, entry.name);
+  assert.ok(entry.isFile(), 'Unexpected packaged file type: ' + file);
+  zipPaths.add(path.relative(unpacked, file).replaceAll(path.sep, '/'));
+}
+const missing = new Set(zipPaths);
 await entries(`dist/bupa-scupa-${VERSION}-x64.zip`, (name, content) => {
+  assert.ok(missing.delete(name), 'Unexpected or repeated ZIP file: ' + name);
   assert.ok(!name.split('/').includes('.links'), 'Build-machine browser metadata must not ship');
-  assert.ok(
-    !/(?:^|\/)(?:household|parsed|workspace)\.json$/i.test(name),
-    'Private config must not ship',
-  );
-  zipPaths.add(name);
+  assert.ok(!privateMetadata.test(name), 'Private config must not ship: ' + name);
   assert.equal(
     hash(content),
     hash(fs.readFileSync(path.join(unpacked, name))),
     'ZIP differs from tested application: ' + name,
   );
 });
-for (const file of required) assert.ok(zipPaths.has(file), 'Missing ZIP notice: ' + file);
+assert.equal(missing.size, 0, 'Missing ZIP files: ' + [...missing].join(', '));
 assert.ok(
   ![...zipPaths].some((file) =>
     /^(?:resources\/browser\/|.*\/(?:chrome|msedge)\.exe$)/i.test(file),

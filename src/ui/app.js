@@ -1,3 +1,5 @@
+import { renderActivity, renderTimeline, renderBreakdown, renderShortcuts } from './insights.js';
+import { focusLabels } from '../core/claims.js';
 import { VERSION } from '../version.js';
 import { queryClaims, attentionReasons, assessmentReviewed, localToday } from '../core/claims.js';
 /** @template {keyof UiElements} K @param {K} id @returns {UiElements[K]} */
@@ -12,8 +14,96 @@ let busy = false;
 let confirmPending = false;
 let view = 'all';
 let sortDirection = 'desc';
+let shown = 100;
+let lastQuery = '';
+$('more-claims').onclick = () => {
+  shown += 100;
+  renderRows();
+  $('claims').querySelectorAll('button')[shown - 100]?.focus();
+};
+$('seen-changes').onclick = async () => {
+  if (busy) return;
+  setBusy(true);
+  try {
+    data = await call('seen-changes', { count: data.changeCount });
+    render();
+  } catch (e) {
+    message(e.message, true);
+  } finally {
+    setBusy(false);
+  }
+};
+let activeFocus = '';
+let pendingRefs = new Set();
 let selectedClaim = '';
+let displayedDetails;
+function showTimeline(details) {
+  renderTimeline($('timeline-events'), details, amount, (options) => call('open-history', options));
+}
+function drillDown(query) {
+  if (busy) return;
+  $('saved-view').value = '';
+  applyQuery(query);
+  $('search').focus();
+}
+$('show-all').onclick = () => drillDown({});
+$('show-payments').onclick = () => drillDown({ focus: 'payment' });
+$('show-awaiting').onclick = () => drillDown({ status: 'awaiting' });
+$('activity').ontoggle = () => {
+  if (data && $('activity').open) renderActivity($('recent-events'), data, amount, openClaim);
+};
+$('group-by').onchange = () => renderRows();
+$('breakdowns').ontoggle = () => {
+  if (data && $('breakdowns').open) renderRows();
+};
+$('close-backup').onclick = () => $('backup-result').close();
+for (const id of /** @type {const} */ ([
+  'backup',
+  'check-archive',
+  'restore-backup',
+  'verify-backup',
+])) {
+  $(id).onclick = async () => {
+    if (busy) return;
+    setBusy(true);
+    $('cancel').hidden = true;
+    $('progress-detail').textContent = 'Checking your files…';
+    document.querySelector('.archive-settings')?.removeAttribute('open');
+    try {
+      const result = await call(id);
+      if (!result) return;
+      const restored = id === 'restore-backup';
+      const title = {
+        backup: 'Backup created and verified',
+        'check-archive': 'Archive checks passed',
+        'restore-backup': 'Separate copy restored',
+        'verify-backup': 'Backup verified',
+      };
+      $('backup-title').textContent = title[id];
+      $('backup-summary').textContent =
+        result.claims +
+        ' claims · ' +
+        result.pdfs +
+        ' PDFs · ' +
+        result.files +
+        ' files. ' +
+        (restored
+          ? 'Use Choose another archive to open this copy. Your original is unchanged.'
+          : id === 'check-archive'
+            ? 'Checked metadata, PDF structure and available source hashes.'
+            : 'Keep the whole backup folder private. Files are unencrypted.');
+      $('backup-location').textContent = result.folder || '';
+      if (id === 'backup') await refresh();
+      $('backup-result').showModal();
+    } catch (error) {
+      message(error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+}
 let selectedAssessmentKey = '';
+let selectedFollowUpVersion = '';
 function message(text, error = false) {
   $('message').textContent = text;
   $('message').classList.toggle('error', error);
@@ -41,6 +131,9 @@ function setBusy(value) {
     'error-help',
     'save-view',
     'remove-view',
+    'backup',
+    'verify-backup',
+    'check-archive',
     'save-follow-up',
   ]))
     $(id).disabled =
@@ -72,12 +165,7 @@ function statusLabel(status, importPending = false) {
   return /^No statement/.test(status) ? 'Awaiting statement' : status;
 }
 function compactAttention(row, followUp) {
-  return attentionReasons(
-    row,
-    followUp,
-    undefined,
-    data.pendingClaims.some((item) => item.claim_ref === row.claim_ref),
-  )
+  return attentionReasons(row, followUp, undefined, pendingRefs.has(row.claim_ref))
     .map((reason) => {
       if (/^Follow-up/.test(reason))
         return `${followUp.followUpOn <= localToday() ? 'Due' : 'Follow up'} ${shortDate(followUp.followUpOn)}`;
@@ -98,7 +186,7 @@ function renderViewControls() {
   const advancedCount = Number(Boolean(query.provider)) + Number(Boolean(query.from || query.to));
   $('advanced-count').textContent = String(advancedCount);
   $('advanced-count').hidden = advancedCount === 0;
-  const summary = [];
+  const summary = activeFocus ? [focusLabels[activeFocus]] : [];
   if (query.provider) summary.push(query.provider);
   if (query.from || query.to) {
     const basis = $('date-field').selectedOptions[0].textContent?.replace(' date', '') || 'Date';
@@ -106,7 +194,9 @@ function renderViewControls() {
       `${basis}: ${query.from ? shortDate(query.from) : 'Any date'} – ${query.to ? shortDate(query.to) : 'Any date'}`,
     );
   }
-  const hasFilters = Boolean(query.search || query.member || query.status || advancedCount);
+  const hasFilters = Boolean(
+    activeFocus || query.search || query.member || query.status || advancedCount,
+  );
   const hasSort = query.sort !== 'received_date' || query.direction !== 'desc';
   $('filter-summary').hidden = !hasFilters && !hasSort;
   $('active-filters').textContent =
@@ -120,6 +210,18 @@ function selectFilter(id, value) {
   select.value = value;
 }
 function render() {
+  pendingRefs = new Set(data.pendingClaims.map((item) => item.claim_ref));
+  $('backup-time').textContent = data.lastBackup
+    ? 'Last verified backup created ' + new Date(data.lastBackup).toLocaleString('en-GB')
+    : 'No verified backup recorded';
+  renderShortcuts($('priorities'), data, drillDown);
+  const remaining = Math.max(0, data.changeCount - (data.workspace.seenChanges || 0));
+  $('seen-changes').hidden = !remaining;
+  $('activity-heading').textContent = remaining
+    ? 'Recent changes · ' + remaining + ' new'
+    : 'Recent changes';
+  if ($('activity').open) renderActivity($('recent-events'), data, amount, openClaim);
+  else $('recent-events').replaceChildren();
   $('setup').hidden = data.configured;
   $('dashboard').hidden = !data.configured;
   $('sync').disabled = busy;
@@ -168,7 +270,7 @@ function render() {
           row,
           data.workspace.followUps[row.claim_ref],
           undefined,
-          data.pendingClaims.some((item) => item.claim_ref === row.claim_ref),
+          pendingRefs.has(row.claim_ref),
         ).length,
     ).length,
   );
@@ -176,6 +278,7 @@ function render() {
 }
 function currentQuery() {
   return {
+    focus: activeFocus,
     search: $('search').value,
     member: $('member').value,
     status: $('status').value,
@@ -189,6 +292,7 @@ function currentQuery() {
   };
 }
 function applyQuery(query = {}) {
+  activeFocus = query.focus || '';
   $('search').value = query.search || '';
   selectFilter('member', query.member || '');
   $('status').value = query.status || '';
@@ -231,6 +335,11 @@ function renderRows() {
     $('filter-error').textContent = error.message;
     $('filter-error').hidden = false;
   }
+  if ($('breakdowns').open)
+    renderBreakdown($('breakdown-body'), rows, $('group-by').value, data, amount, (query) => {
+      $('breakdowns').open = false;
+      drillDown({ ...currentQuery(), ...query });
+    });
   $('export').disabled = busy || !rows.length;
   $('claims').replaceChildren();
   $('empty').hidden = rows.length > 0;
@@ -240,7 +349,18 @@ function renderRows() {
       ? 'No claims need attention with these filters.'
       : 'No claims match these filters.'
     : 'Your claims will appear here after your first sync.';
-  for (const r of rows) {
+  const queryKey = JSON.stringify([data.dataDir, currentQuery()]);
+  if (queryKey !== lastQuery) {
+    shown = 100;
+    lastQuery = queryKey;
+  }
+  $('more-claims').hidden = shown >= rows.length;
+  if (shown < rows.length) {
+    $('more-claims').textContent = 'Show next ' + Math.min(100, rows.length - shown) + ' claims';
+    $('result-count').textContent +=
+      ' · First ' + shown + ' displayed. Export includes all matches.';
+  }
+  for (const r of rows.slice(0, shown)) {
     const tr = document.createElement('tr');
     tr.className = 'claim-row';
     tr.onclick = () => {
@@ -282,10 +402,7 @@ function renderRows() {
     chip.className = 'status-chip';
     if (/No statement|Partially/.test(r.status)) chip.classList.add('attention');
     if (/Rejected|Duplicate/.test(r.status)) chip.classList.add('rejected');
-    chip.textContent = statusLabel(
-      r.status,
-      data.pendingClaims.some((item) => item.claim_ref === r.claim_ref),
-    );
+    chip.textContent = statusLabel(r.status, pendingRefs.has(r.claim_ref));
     chip.title = r.status;
     td.append(chip);
     const followUp = data.workspace.followUps[r.claim_ref];
@@ -339,14 +456,18 @@ async function openClaim(claimRef) {
     const details = await call('claim-details', { claimRef });
     selectedClaim = claimRef;
     selectedAssessmentKey = details.followUp.assessmentKey;
+    selectedFollowUpVersion = details.followUpVersion;
+    displayedDetails = details;
+    $('timeline').open = false;
+    showTimeline(details);
+    $('last-checked').textContent = details.checkedAt
+      ? 'Last checked with Bupa ' + new Date(details.checkedAt).toLocaleString('en-GB')
+      : 'No portal check recorded for this claim';
     const row = details.row;
     $('detail-provider').textContent = row.provider || 'Awaiting a statement';
     $('detail-member').textContent = data.members[row.member]?.displayName || row.member;
     $('detail-reference').textContent = row.claim_ref;
-    $('detail-status').textContent = statusLabel(
-      row.status,
-      data.pendingClaims.some((item) => item.claim_ref === row.claim_ref),
-    );
+    $('detail-status').textContent = statusLabel(row.status, pendingRefs.has(row.claim_ref));
     $('detail-status').title = row.status;
     $('detail-status').className =
       'status-chip' +
@@ -420,8 +541,10 @@ async function openClaim(claimRef) {
 $('close-claim').onclick = () => $('claim-dialog').close();
 $('claim-dialog').addEventListener('close', () => {
   const claimRef = selectedClaim;
+  displayedDetails = undefined;
   selectedClaim = '';
   selectedAssessmentKey = '';
+  selectedFollowUpVersion = '';
   const link = [...$('claims').querySelectorAll('button')].find(
     (button) => button.getAttribute('aria-label') === `View claim ${claimRef}`,
   );
@@ -440,7 +563,18 @@ $('follow-up-form').onsubmit = async (event) => {
     assessmentKey: selectedAssessmentKey,
   };
   try {
-    data = await call('update-follow-up', { claimRef: selectedClaim, followUp });
+    const updated = await call('update-follow-up', {
+      claimRef: selectedClaim,
+      followUp,
+      expectedVersion: selectedFollowUpVersion,
+    });
+    selectedFollowUpVersion = updated.followUpVersion;
+    data = updated;
+    if (displayedDetails)
+      showTimeline({
+        ...displayedDetails,
+        activity: (data.workspace.activity || []).filter((item) => item.claimRef === selectedClaim),
+      });
     render();
     const row = data.rows.find((row) => row.claim_ref === selectedClaim);
     if (row) renderFollowUpSummary(row, data.workspace.followUps[selectedClaim]);
@@ -457,6 +591,9 @@ $('follow-up-form').onsubmit = async (event) => {
 async function refresh() {
   data = await call('snapshot');
   render();
+  showPendingClaims();
+}
+function showPendingClaims() {
   if (data.pendingClaims.length) {
     if (!$('message').textContent)
       message(
@@ -577,15 +714,24 @@ for (const id of /** @type {const} */ (['choose-folder', 'change-folder']))
       message('');
       if (!changedArchive) {
         render();
+        showPendingClaims();
         return;
       }
       clearChanges();
       $('claim-dialog').close();
+      $('activity').open = false;
+      $('breakdowns').open = false;
+      $('breakdown-body').replaceChildren();
+      $('timeline-events').replaceChildren();
+      $('backup-location').textContent = '';
+      $('names').value = '';
+      $('household-fields').replaceChildren();
       $('saved-view').value = '';
       $('provider').value = '';
       $('member').value = '';
       render();
       applyQuery();
+      showPendingClaims();
     } catch (e) {
       message(e.message, true);
     } finally {
@@ -729,6 +875,9 @@ window.scupa.onProgress((event) => {
     $('confirm-accept').textContent = household
       ? 'Yes, save this household'
       : 'Yes, this is the right member';
+    // Don't rely on how the browser clears a dismissed dialog's return value.
+    // Each household and member must receive a separate explicit decision.
+    $('confirmation').returnValue = 'cancel';
     $('confirmation').showModal();
   } else {
     $('progress-title').textContent = event.message;

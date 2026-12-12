@@ -19,34 +19,27 @@ export async function sourceHash(bytes, format) {
   assert.equal(format, 'tar-content-v1', 'Unknown source hash format');
   const entries = [];
   const names = new Set();
-  await new Promise((resolve, reject) => {
-    const archive = list({
-      strict: true,
-      onReadEntry(entry) {
-        if (names.has(entry.path)) reject(new Error('Duplicate source archive path'));
-        names.add(entry.path);
-        const content = crypto.createHash('sha256');
-        entry.on('data', (chunk) => content.update(chunk));
-        entry.on('error', reject);
-        entry.on('end', () =>
-          entries.push([
-            entry.path,
-            entry.type,
-            entry.mode,
-            entry.uid,
-            entry.gid,
-            entry.uname,
-            entry.gname,
-            entry.linkpath,
-            entry.size,
-            content.digest('hex'),
-          ]),
-        );
-      },
-    });
-    archive.on('error', reject);
-    archive.on('end', resolve);
-    archive.end(bytes);
+  await list({
+    input: bytes,
+    strict: true,
+    async onEntry(entry) {
+      if (names.has(entry.path)) throw new Error('Duplicate source archive path');
+      names.add(entry.path);
+      const content = crypto.createHash('sha256');
+      for await (const chunk of entry.body) content.update(chunk);
+      entries.push([
+        entry.path,
+        entry.type,
+        entry.mode,
+        entry.uid,
+        entry.gid,
+        entry.uname,
+        entry.gname,
+        entry.linkpath,
+        entry.size,
+        content.digest('hex'),
+      ]);
+    },
   });
   entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return hash(Buffer.from(JSON.stringify(entries)));

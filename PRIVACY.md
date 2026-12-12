@@ -15,6 +15,13 @@ dates, statement PDFs, amounts, payment details and claim notes. It is readable
 by the operating system account and anyone else with access to that folder.
 Personal follow-up notes, dates, review markers, pins and saved filters are stored
 separately in `workspace.json` within the same private archive.
+The workspace also records when follow-ups or review markers change and how
+many assessment changes you have marked as seen. It does not duplicate old
+personal note text in the timeline. Assessment history contains medical and
+payment details, document paths and file hashes. Last-check dates are stored
+per member. Backups include these records and a verification manifest listing
+file paths and hashes. Treat backups and restored copies as private archives.
+Choose a trusted local destination and protect it like the original.
 SCUPA does not encrypt it. A folder in OneDrive or another sync service may be
 uploaded by that service; choose a local folder if you do not want that.
 

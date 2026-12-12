@@ -1110,3 +1110,137 @@ dialog .error-text {
     flex: initial;
   }
 }
+
+#more-claims {
+  margin: 12px 24px 20px;
+}
+.stats button.metric {
+  background: none;
+  border: none;
+  display: block;
+  padding: 0;
+  color: var(--blue);
+  text-align: left;
+  height: auto;
+  min-height: 0;
+  box-shadow: none;
+  max-width: 100%;
+}
+.metric:hover strong,
+.insights button:hover {
+  text-decoration: underline;
+}
+.insights {
+  margin: -8px 0 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
+}
+.quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1 1 auto;
+}
+.quick-links button {
+  font-size: 12px;
+  padding: 7px 11px;
+  min-height: 32px;
+  border-radius: 16px;
+}
+.insights summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-weight: 600;
+  font-size: 13px;
+}
+.insights details[open] {
+  order: 2;
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 18px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.insights p,
+#last-checked,
+#timeline-events small,
+#backup-time {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 0;
+}
+.insights label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.insights select {
+  width: auto;
+}
+.breakdown-scroll,
+#recent-events,
+#timeline-events {
+  overflow: auto;
+  max-height: 320px;
+  overflow-wrap: anywhere;
+}
+.insights table {
+  width: 100%;
+  table-layout: auto;
+  min-width: 610px;
+}
+.insights td,
+.insights th {
+  width: auto;
+  padding: 9px;
+  text-align: left;
+  white-space: normal;
+}
+.breakdown-scroll button,
+#recent-events button,
+#timeline-events button {
+  display: block;
+  color: var(--blue);
+  background: none;
+  border: none;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 100%;
+  padding: 7px 0;
+  height: auto;
+}
+#recent-events button + button {
+  border-top: 1px solid var(--line);
+}
+#timeline-events ol {
+  border-left: 2px solid var(--line);
+  padding: 0 0 0 16px;
+  margin: 8px 0;
+  list-style: none;
+}
+#timeline-events li {
+  margin: 12px 0;
+}
+#timeline-events p {
+  margin: 3px 0;
+}
+#backup-location {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.archive-options {
+  max-height: 65vh;
+  overflow: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}

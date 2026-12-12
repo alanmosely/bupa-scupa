@@ -23,6 +23,7 @@ outstanding acceptance checks are recorded in [VALIDATION.md](VALIDATION.md).
    npm run build
    npm run test:startup
    node scripts/smoke.js --packaged --browser --cancel-parse
+   node scripts/claims-smoke.js --packaged
    node scripts/agent-smoke.js
    node scripts/agent-smoke.js --portable
    node scripts/agent-cancel-smoke.js

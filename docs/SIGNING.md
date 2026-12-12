@@ -22,6 +22,27 @@ CA offering individual code signing if SignPath is unavailable; check its actual
 identity requirements and quote before purchasing. Signing does not guarantee
 immediate SmartScreen reputation.
 
+## Local certificate-store build
+
+An opt-in Windows build is available when the maintainer has an approved
+code-signing identity in the Windows certificate store. Work in a clean build
+checkout with dependencies installed and no existing release in `dist`. Verify
+the public thumbprint independently and pass only that fingerprint.
+
+```powershell
+node scripts/build-signed.js $ExpectedThumbprint
+```
+
+The command checks for a current matching signing identity before it starts
+the build. It requests SHA-256 signatures, requires signing, verifies publisher
+thumbprints, trust and timestamps on the application and launcher, then runs
+startup and portable checks before regenerating source and checksums. It does
+not publish. Discard output from any failed signing or verification run.
+The ordinary build remains unsigned. No trusted signing identity was available
+for the development rehearsal, so the successful signing path is unverified.
+
+## Hosted service
+
 Once enrolled, integrate the selected service into the verified CI build, sign
 the inner application and the portable launcher, verify Authenticode and the
 publisher identity, rerun portable checks, then regenerate checksums. Keep keys

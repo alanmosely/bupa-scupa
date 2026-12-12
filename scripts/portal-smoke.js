@@ -201,6 +201,12 @@ for (const html of [
   '<h1>Service temporarily unavailable</h1>',
   '',
   '<div>No documents could be loaded due to an error</div>',
+  '<div>Claim reference: ' + OTHER + '</div><p>No documents</p>',
+  '<div>Claim reference: ' +
+    OTHER +
+    '</div><a href="/api/sitecore/Plan/DownloadFile?fileId=wrong">PDF</a>',
+  '<a href="/api/sitecore/Plan/DownloadFile?fileId=same" data-analytics-link="claim-form">Claim</a>' +
+    '<a href="/api/sitecore/Plan/DownloadFile?fileId=same" data-analytics-link="bupa-statement">Statement</a>',
   pendingStatement(OTHER),
   pendingStatement(REF).replace(
     '<p>Please check back later.</p>',
@@ -380,6 +386,12 @@ const browser = await launchBrowser({ headless: false });
 try {
   const page = await (await browser.newContext()).newPage();
   await page.goto('https://membersworld.bupaglobal.com/my-claims');
+  const claimRow =
+    '<div class="claims-data" id="' + REF + '" onclick="show(\'01/01/2000\')"></div>';
+  listResponse = claimRow + claimRow;
+  assert.equal((await portalList(page)).length, 1);
+  listResponse = claimRow + claimRow.replace('01/01/2000', '02/01/2000');
+  await assert.rejects(() => portalList(page), /conflicting received dates/);
   for (const html of [
     '<h1>Claims activity temporarily unavailable</h1>',
     '<div>claims-data failed to load</div>',

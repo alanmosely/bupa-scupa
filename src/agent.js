@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { requestSchemas, responseSchemas, eventSchema } from './agent-schema.js';
@@ -58,6 +59,7 @@ export function parseArgs(args) {
         continue;
       }
       const key = {
+        __proto__: null,
         '--data-dir': 'dataDir',
         '--output': 'output',
         '--events': 'events',
@@ -92,11 +94,21 @@ export function parseArgs(args) {
       });
     return { command, options };
   } catch (error) {
-    error.options = Object.fromEntries(
-      ['dataDir', 'output']
-        .filter((key) => typeof options[key] === 'string' && path.isAbsolute(options[key]))
-        .map((key) => [key, options[key]]),
-    );
+    // An invalid argument can precede --data-dir. Never reserve a failure
+    // response against the default archive when the caller selected another.
+    const raw = [command, ...args];
+    const values = (flag) => raw.flatMap((arg, i) => (arg === flag ? [raw[i + 1]] : []));
+    const archives = values('--data-dir');
+    const outputs = values('--output');
+    error.options = {};
+    if (archives.length === 1 && path.isAbsolute(archives[0] || ''))
+      error.options.dataDir = archives[0];
+    if (
+      (!archives.length || error.options.dataDir) &&
+      outputs.length === 1 &&
+      path.isAbsolute(outputs[0] || '')
+    )
+      error.options.output = outputs[0];
     throw error;
   }
 }
@@ -128,30 +140,39 @@ export function exitCode(error) {
 }
 export async function execute(command, options = {}) {
   if (command === 'schema') return API;
-  if (options.dataDir) process.env.SCUPA_DATA_DIR = options.dataDir;
+  const { ARCHIVE, archivePaths } = await import('./core/util.js');
+  const archive = options.dataDir ? archivePaths(options.dataDir) : ARCHIVE;
   process.env.SCUPA_PDFTOTEXT ||= path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     '../vendor/xpdf/pdftotext.exe',
   );
   const service = await import('./core/service.js');
-  if (command === 'status') return service.status();
+  if (command === 'status') return service.status(archive);
   if (command === 'claims') {
-    const data = service.snapshot();
+    const data = service.snapshot(archive);
     if (options.member && !Object.hasOwn(data.members, options.member))
       throw new service.ScupaError('INVALID_INPUT', 'Unknown member identifier.');
+    const members = Object.fromEntries(
+      Object.entries(data.members)
+        .filter(([id]) => !options.member || id === options.member)
+        .map(([id, { displayName, self, needsConfirmation }]) => [
+          id,
+          { displayName, self, needsConfirmation },
+        ]),
+    );
     return {
-      members: options.member ? { [options.member]: data.members[options.member] } : data.members,
+      members,
       rows: options.member ? data.rows.filter((r) => r.member === options.member) : data.rows,
     };
   }
   if (command === 'report') {
-    const { totals, awaiting, lastSync, rows } = service.snapshot();
+    const { totals, awaiting, lastSync, rows } = service.snapshot(archive);
     return { totals, awaiting, lastSync, claimCount: rows.length };
   }
   if (command === 'parse') {
-    const release = service.acquireLock();
+    const release = service.acquireLock(archive);
     try {
-      return service.reparse({ dryRun: options.dryRun });
+      return service.reparse({ dryRun: options.dryRun, archive });
     } finally {
       release();
     }
@@ -169,23 +190,23 @@ function canonicalPath(file) {
 function reserveFile(file, dataDir) {
   if (!path.isAbsolute(file))
     throw Object.assign(new Error('Output paths must be absolute.'), { code: 'INVALID_INPUT' });
-  const absolute = path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
-  const archive = canonicalPath(
-    path.resolve(
-      dataDir ||
-        process.env.SCUPA_DATA_DIR ||
-        path.join(process.env.USERPROFILE || process.env.HOME || '.', 'Documents', 'BUPA SCUPA'),
-    ),
+  const archive = path.resolve(
+    dataDir || process.env.SCUPA_DATA_DIR || path.join(os.homedir(), 'Documents', 'BUPA SCUPA'),
   );
-  const relative = path.relative(archive, absolute);
-  if (
-    !relative ||
-    (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative))
-  ) {
-    throw Object.assign(new Error('Write responses and events outside the health archive.'), {
-      code: 'INVALID_INPUT',
-    });
-  }
+  const assertOutside = (root, destination) => {
+    const relative = path.relative(root, destination);
+    if (
+      !relative ||
+      (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative))
+    ) {
+      throw Object.assign(new Error('Write responses and events outside the health archive.'), {
+        code: 'INVALID_INPUT',
+      });
+    }
+  };
+  assertOutside(archive, file);
+  const absolute = path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
+  assertOutside(canonicalPath(archive), absolute);
   return fs.openSync(absolute, 'wx', 0o600);
 }
 export function reserveResult(output, dataDir) {
@@ -210,6 +231,15 @@ export function reserveResult(output, dataDir) {
 }
 export function writeResult(output, value, dataDir) {
   return reserveResult(output, dataDir).write(value);
+}
+export function argumentFailure(error, dataDir) {
+  const value = envelope('unknown', null, error);
+  try {
+    return writeResult(error.options?.output, value, error.options?.dataDir || dataDir);
+  } catch {
+    // An invalid or unavailable response file must not suppress the JSON error.
+    return JSON.stringify(value) + '\n';
+  }
 }
 export function createAgentSession(command, options = {}, dataDir) {
   const result = reserveResult(options.output, dataDir);
@@ -296,14 +326,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   try {
     if (agentSession) process.stdout.write(agentSession.finish(result, error));
-    else if (!parsed)
-      process.stdout.write(
-        writeResult(
-          error?.options?.output,
-          envelope('unknown', null, error),
-          error?.options?.dataDir,
-        ),
-      );
+    else if (!parsed) process.stdout.write(argumentFailure(error, process.env.SCUPA_DATA_DIR));
     else process.stdout.write(JSON.stringify(envelope(parsed.command, null, error)) + '\n');
   } catch (e) {
     process.stderr.write(e.message + '\n');

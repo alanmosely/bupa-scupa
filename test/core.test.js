@@ -79,6 +79,9 @@ test('download checkpoints resume individual validated PDFs and detect source or
   for (const href of [
     file.href.replace('membersworld.bupaglobal.com', 'example.invalid'),
     file.href.replace('DownloadFile?', 'DownloadFileOther?'),
+    file.href + '&FileId=two',
+    file.href + '&fileId=two',
+    file.href.replace('fileId=one', 'fileId=%20'),
   ])
     assert.throws(
       () => downloadProgress(directory, [{ ...file, href }]),
@@ -101,6 +104,37 @@ test('download checkpoints resume individual validated PDFs and detect source or
   fs.writeFileSync(path.join(directory, file.filename), body);
   fs.unlinkSync(path.join(directory, file.filename));
   assert.equal(downloadProgress(directory, [file]).reuse(file), null, 'Missing PDFs are retried');
+});
+
+test('a checkpoint cannot substitute a different attachment or contain competing revisions', () => {
+  const directory = folder();
+  const first = {
+    href: 'https://membersworld.bupaglobal.com/api/sitecore/Plan/DownloadFile?fileId=first',
+    filename: 'statement_1_Benefit.pdf',
+  };
+  const second = {
+    href: first.href.replace('first', 'second'),
+    filename: 'supporting_1_Invoice.pdf',
+  };
+  const files = [first, second];
+  const progress = downloadProgress(directory, files);
+  for (const file of files) {
+    fs.writeFileSync(path.join(directory, file.filename), syntheticPdf(statement()));
+    progress.save(file, file.filename);
+  }
+  assert.throws(() => progress.save(first, second.filename), /filename/);
+  const checkpoint = path.join(directory, 'download-progress.json');
+  const saved = JSON.parse(fs.readFileSync(checkpoint, 'utf8'));
+  const [a, b] = saved.files;
+  for (const entries of [
+    [{ ...a, file: b.file }, b],
+    [a, b, a],
+  ]) {
+    fs.writeFileSync(checkpoint, JSON.stringify({ ...saved, files: entries }));
+    const resumed = downloadProgress(directory, files);
+    assert.equal(resumed.reuse(first), null);
+    assert.equal(resumed.reuse(second), second.filename);
+  }
 });
 
 test('successful sync, expiry and full refresh invalidate download checkpoints', () => {
@@ -192,6 +226,20 @@ test('labelled tax/discount columns use the final invoice amount without hiding 
     assert.match(r.notes, /before tax\/discount/);
   }
   const partial = parseStatementText(table('125.00', '110.00', '90.00'), 'test_member')[0];
+  for (const heading of [
+    'Amount   excl.\nTreatment date    Benefit or deduction    tax/discount',
+    'Treatment date    Benefit or deduction    Amount excl. tax / discount',
+  ]) {
+    const padded = table('125.00', '76.00').replace(
+      'Amount excl.\nTreatment date    Benefit or deduction    tax/discount',
+      heading,
+    );
+    const [r] = parseStatementText(padded, 'test_member');
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.claimed, '76.0');
+    assert.equal(r.status, 'Paid in Full');
+    assert.match(r.notes, /before tax\/discount GBP 125\.0/);
+  }
   assert.equal(partial.claimed, '110.0');
   assert.equal(partial.paid, '90.0');
   assert.equal(partial.status, 'Partially Paid');
@@ -286,6 +334,10 @@ test('header, inline and shared payment dates stay scoped to their assessments',
   }
   const ambiguous = parseStatementText(first + '\nPayment date: 09/01/2000', 'test_member')[0];
   assert.ok(ambiguous.errors.some((e) => e.code === 'AMBIGUOUS_PAYMENT_DATE'));
+  for (const date of ['31/02/2000', '02/01/20000', '02/01/20', '29/02/2001']) {
+    assert.ok(record({ date }).errors.some((e) => e.code === 'INVALID_PAYMENT_DATE'));
+  }
+  assert.deepEqual(record({ date: '29/02/2000' }).errors, []);
 });
 
 test('conversion summaries validate per-claim and combined payments across claim headings', () => {
@@ -578,8 +630,25 @@ test('conversion tables without a gross column and numerically equal currencies 
 });
 test('incomplete or conflicting conversion evidence preserves the master', () => {
   const text = convertedStatement();
+  assert.deepEqual(
+    parseStatementText(
+      text.replace(
+        'Treatment date    Benefit or deduction',
+        'Treatment   date    Benefit  or   deduction',
+      ),
+      'test_member',
+    )[0].errors,
+    [],
+  );
   const original = record();
   for (const bad of [
+    text.replaceAll('EUR', 'GBP'),
+    text
+      .replace('Amount (EUR)    Amount (GBP)', 'Amount (GBP)')
+      .replace('(EUR)', '(GBP)')
+      .replace('100.00    80.00    64.00', '100.00    64.00')
+      .replace('20.00    20.00    16.00', '20.00    16.00'),
+    text.replaceAll('Amount (EUR)', 'Amount').replaceAll('(EUR)', ''),
     text.replace('Amount (EUR)    Amount (GBP)', 'Amount    Amount'),
     text.replace('100.00    80.00    64.00', '100.00    80.00'),
     text.replace('100.00    80.00    64.00', '100.00    £80.00    £64.00'),
@@ -761,6 +830,12 @@ test('incomplete benefit rows block the whole batch without changing the master'
     '01/01/2000    Dental treatment    £50.00 £40.00',
     '01/01/2000    Dental treatment',
     '1/1/2000    Dental treatment    £50.00    £40.00',
+    '31/02/2000    Dental treatment    £50.00    £40.00',
+    '01/01/20000    Dental treatment    £50.00    £40.00',
+    '01/01/2000x    Dental treatment    £50.00    £40.00',
+    '01/01/2000    Dental treatment    N/A    £40.00',
+    '01/01/2000    Dental treatment    —    £40.00',
+    '01/01/2000    Dental treatment    £65.00    £50.00    £40.00',
     '2000-01-01    Dental treatment    £50.00    £40.00',
     '01/01/2000    Dental treatment £50.00    £40.00',
   ]) {
@@ -866,6 +941,46 @@ test('CSV round trips quotes, commas and newlines and rejects malformed rows', (
   assert.deepEqual(parseCsv(toCsv([r], ['first', 'second'])), [r]);
   assert.throws(() => parseCsv('a,b\n"unclosed'), /Unterminated/);
   assert.throws(() => parseCsv('a,b\nonlyone\n'), /field count/);
+  assert.throws(() => parseCsv('a,b\n12"3",4\n'), /Unexpected quote/);
+  assert.throws(() => parseCsv('a,b\n"12"3,4\n'), /Unexpected text/);
+  assert.deepEqual(parseCsv('a,b\r\n"x","y\r"\r\n'), [{ a: 'x', b: 'y\r' }]);
+});
+test('master reads refuse duplicate ownership, unknown members and damaged text before merge', () => {
+  const o = opts();
+  const original = toCsv([record()], util.HEADERS);
+  for (const damaged of [
+    toCsv([record(), { ...record(), member: 'other_member' }], util.HEADERS),
+    original.replace('test_member', 'missing_member'),
+    original.replace(REF, 'missing_ref'),
+    original.replace('80.0', '8"0".0'),
+    Buffer.concat([Buffer.from(original.trimEnd()), Buffer.from([0xff])]),
+  ]) {
+    fs.writeFileSync(o.masterPath, damaged);
+    assert.throws(() => loadMaster(o.masterPath));
+    assert.throws(() => mergeRecords([record({ ref: OTHER })], o));
+    assert.deepEqual(fs.readFileSync(o.masterPath), Buffer.from(damaged));
+  }
+});
+test('linked master and backup folders cannot redirect writes and linked reports stay pending', () => {
+  const external = folder();
+  const link = (file) =>
+    fs.symlinkSync(external, file, process.platform === 'win32' ? 'junction' : 'dir');
+  const o = opts();
+  const linkedMaster = path.join(path.dirname(o.masterPath), 'master');
+  link(linkedMaster);
+  assert.throws(
+    () => mergeRecords([record()], { ...o, masterPath: path.join(linkedMaster, 'claims.csv') }),
+    /Linked archive/,
+  );
+  link(o.reportsDir);
+  assert.equal(mergeRecords([record()], o).reportPending, true);
+  assert.ok(fs.existsSync(o.masterPath + '.pending-report.json'));
+  const backup = opts();
+  fs.writeFileSync(backup.masterPath, toCsv([record()], util.HEADERS));
+  link(path.join(path.dirname(backup.masterPath), 'backups'));
+  assert.throws(() => mergeRecords([record({ ref: OTHER })], backup), /Linked archive/);
+  assert.equal(loadMaster(backup.masterPath).length, 1);
+  assert.deepEqual(fs.readdirSync(external), []);
 });
 test('export neutralises spreadsheet formulas without changing canonical rows', () => {
   const r = { ...record(), provider: '  =HYPERLINK("example")' };
@@ -1096,6 +1211,10 @@ test('exact member links reject ambiguous and substring matches', () => {
     memberCardTitle: 'Second Person (Partner)',
   };
   assert.match(uniqueMemberHref([card], 'Second Person'), /memberid=synthetic$/);
+  assert.throws(
+    () => uniqueMemberHref([{ ...card, title: 'Third Person' }], 'Third Person'),
+    /uniquely/,
+  );
   assert.throws(() => uniqueMemberHref([card], 'Second'), /uniquely/);
   assert.throws(
     () => uniqueMemberHref([card, { ...card, href: '/en/plan?memberid=other' }], 'Second Person'),
@@ -1305,6 +1424,9 @@ test('browser fallback refuses redirects, oversized bodies and foreign download 
   await assert.rejects(() => downloadPdf({}, {}, 'https://example.invalid/document.pdf'), {
     code: 'INVALID_DOWNLOAD',
   });
+  await assert.rejects(() => downloadPdf({}, {}, href + '&fileId=other'), {
+    code: 'INVALID_DOWNLOAD',
+  });
 });
 
 test('login polling propagates long cooldowns and cancels shorter cooldowns', async () => {
@@ -1345,6 +1467,16 @@ test('login polling propagates long cooldowns and cancels shorter cooldowns', as
 });
 
 test('portal errors distinguish rate limits, server failures and actual expired sessions', () => {
+  for (const status of [429, 503]) {
+    assert.throws(
+      () =>
+        validatePortalResponse(
+          { status, url: '/login', loginPage: true, retryAfter: '90' },
+          'page navigation',
+        ),
+      { code: status === 429 ? 'BUPA_RATE_LIMITED' : 'BUPA_REQUEST_FAILED', retryAfterMs: 90000 },
+    );
+  }
   const response = { status: 200, url: 'https://membersworld.bupaglobal.com/api/example' };
   assert.doesNotThrow(() => validatePortalResponse(response, 'claim details'));
   for (const status of [403, 404, 429, 500, 503]) {

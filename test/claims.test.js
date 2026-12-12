@@ -137,16 +137,17 @@ test('amount sorting breaks ties consistently for claims with missing amounts', 
 });
 test('personal notes persist without changing the master or its CSV export', () => {
   const masterBefore = fs.readFileSync(util.MASTER);
+  const details = service.claimDetails({ claimRef: REF });
   const followUp = {
     ...emptyFollowUp(),
     notes: '<b>Called Bupa</b>',
     chasedOn: '2000-01-06',
     reviewed: true,
-    assessmentKey: service.claimDetails({ claimRef: REF }).followUp.assessmentKey,
+    assessmentKey: details.followUp.assessmentKey,
   };
   const release = service.acquireLock();
   try {
-    service.updateFollowUp({ claimRef: REF, followUp });
+    service.updateFollowUp({ claimRef: REF, followUp, expectedVersion: details.followUpVersion });
   } finally {
     release();
   }
@@ -180,6 +181,38 @@ test('CSV exports reject archive junctions and still allow external destinations
   assert.equal(parseCsv(fs.readFileSync(external, 'utf8')).length, rows.length);
 });
 
+test('an older claim window cannot overwrite newer follow-up notes or pins', () => {
+  const file = path.join(util.DATA, 'workspace.json');
+  const before = fs.readFileSync(file);
+  const release = service.acquireLock();
+  try {
+    const first = service.claimDetails({ claimRef: OTHER });
+    const older = service.claimDetails({ claimRef: OTHER });
+    const save = (expectedVersion, notes) =>
+      service.updateFollowUp({
+        claimRef: OTHER,
+        expectedVersion,
+        followUp: { ...first.followUp, notes, pinned: true },
+      });
+    const saved = save(first.followUpVersion, 'First edit');
+    const latest = save(saved.followUpVersion, 'Second edit');
+    const bytes = fs.readFileSync(file);
+    for (const expectedVersion of [older.followUpVersion, saved.followUpVersion, undefined])
+      assert.throws(
+        () =>
+          service.updateFollowUp({ claimRef: OTHER, followUp: older.followUp, expectedVersion }),
+        /changed in another window/,
+      );
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    const current = service.claimDetails({ claimRef: OTHER });
+    assert.equal(current.followUpVersion, latest.followUpVersion);
+    assert.equal(current.followUp.notes, 'Second edit');
+    assert.equal(current.followUp.pinned, true);
+  } finally {
+    fs.writeFileSync(file, before);
+    release();
+  }
+});
 test('an older claim drawer cannot mark a changed assessment reviewed', () => {
   const masterBefore = fs.readFileSync(util.MASTER);
   const workspaceFile = path.join(util.DATA, 'workspace.json');
@@ -193,13 +226,21 @@ test('an older claim drawer cannot mark a changed assessment reviewed', () => {
   try {
     assert.throws(
       () =>
-        service.updateFollowUp({ claimRef: REF, followUp: { ...old.followUp, reviewed: true } }),
+        service.updateFollowUp({
+          claimRef: REF,
+          expectedVersion: old.followUpVersion,
+          followUp: { ...old.followUp, reviewed: true },
+        }),
       /assessment has changed/,
     );
     assert.deepEqual(fs.readFileSync(workspaceFile), workspaceBefore);
     const current = service.claimDetails({ claimRef: REF });
     assert.equal(current.followUp.reviewed, false);
-    service.updateFollowUp({ claimRef: REF, followUp: { ...current.followUp, reviewed: true } });
+    service.updateFollowUp({
+      claimRef: REF,
+      expectedVersion: current.followUpVersion,
+      followUp: { ...current.followUp, reviewed: true },
+    });
     assert.equal(service.claimDetails({ claimRef: REF }).followUp.reviewed, true);
   } finally {
     release();
@@ -278,6 +319,14 @@ test('unreadable personal workspace refuses replacement and preserves assessment
       /Invalid workspace/,
     );
     assert.equal(fs.readFileSync(file, 'utf8'), corrupt);
+    const missingQuery = JSON.stringify({
+      schemaVersion: 1,
+      followUps: {},
+      savedViews: [{ id: 'a'.repeat(36), name: 'Filtered' }],
+    });
+    fs.writeFileSync(file, missingQuery);
+    assert.throws(() => service.saveClaimView({ name: 'New', query: {} }), /Invalid saved view/);
+    assert.equal(fs.readFileSync(file, 'utf8'), missingQuery);
     assert.deepEqual(fs.readFileSync(util.MASTER), masterBefore);
   } finally {
     fs.writeFileSync(file, before);

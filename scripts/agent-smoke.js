@@ -3,7 +3,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import Ajv from 'ajv';
-import { API } from '../src/agent.js';
+import { API, exitCode } from '../src/agent.js';
 import { syntheticPdf, statement, REF, approveAssessment } from '../test/fixtures.js';
 fs.mkdirSync('.cache/agent-smoke', { recursive: true });
 const testDir = fs.mkdtempSync(path.resolve('.cache/agent-smoke/run-'));
@@ -42,7 +42,7 @@ async function launch(command, extra) {
     windowsHide: true,
     stdio: 'ignore',
   });
-  await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const deadline = setTimeout(() => {
       child.kill();
       reject(new Error('Agent command timed out: ' + command));
@@ -51,34 +51,40 @@ async function launch(command, extra) {
       clearTimeout(deadline);
       reject(e);
     });
-    child.on('exit', () => {
+    child.on('exit', (code, signal) => {
       clearTimeout(deadline);
-      resolve();
+      if (code === null) reject(new Error('Agent terminated by signal: ' + signal));
+      else resolve(code);
     });
   });
 }
 async function invoke(command, extra = []) {
   const output = path.join(testDir, command + '-' + Date.now() + '.json');
-  await launch(command, ['--output', output, ...extra]);
+  const status = await launch(command, ['--output', output, ...extra]);
   assert.equal(fs.existsSync(output), true, 'Agent output file exists: ' + command);
   const value = JSON.parse(fs.readFileSync(output, 'utf8'));
   const valid = schemas[command] || schemas.status;
   assert.ok(valid(value), JSON.stringify(valid.errors));
+  assert.equal(status, exitCode(value.error), 'Agent exit status: ' + command);
   return value;
 }
 assert.equal((await invoke('schema')).result.application, 'bupa-scupa');
 assert.equal((await invoke('status')).result.claimCount, 0);
 const existing = path.join(testDir, 'existing.json');
 fs.writeFileSync(existing, '{"previous":true}');
-for (const output of [
-  existing,
-  path.join(testDir, 'missing', 'result.json'),
-  path.join(archive, 'result.json'),
+for (const [output, expectedStatus] of [
+  [existing, 1],
+  [path.join(testDir, 'missing', 'result.json'), 1],
+  [path.join(archive, 'result.json'), 2],
 ]) {
-  await launch('parse', ['--output', output]);
+  assert.equal(await launch('parse', ['--output', output]), expectedStatus);
+  const failed = await invoke('parse', ['--events', output]);
+  assert.equal(failed.ok, false);
+  assert.equal(exitCode(failed.error), expectedStatus);
   assert.equal(fs.existsSync(path.join(archive, 'master', 'claims.csv')), false);
   assert.equal(fs.existsSync(path.join(archive, 'parsed.json')), false);
 }
+assert.equal(fs.existsSync(path.join(archive, 'result.json')), false);
 assert.equal(fs.readFileSync(existing, 'utf8'), '{"previous":true}');
 const events = path.join(testDir, 'preview-events.jsonl');
 const preview = await invoke('parse', ['--dry-run', '--events', events]);

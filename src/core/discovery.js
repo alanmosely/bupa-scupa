@@ -38,8 +38,13 @@ export function householdNames(profileFields, memberLinks, explicitlyEmpty = fal
   const first = field(['first name', 'given name', 'forename']);
   const last = field(['last name', 'surname', 'family name']);
   const holder = full || (first && last ? `${first} ${last}` : '');
-  if (!holder) fail();
+  if (
+    !holder ||
+    (full && first && last && full.toLowerCase() !== (first + ' ' + last).toLowerCase())
+  )
+    fail();
   const byHref = new Map();
+  const byId = new Map();
   for (const link of memberLinks) {
     let url;
     try {
@@ -48,7 +53,15 @@ export function householdNames(profileFields, memberLinks, explicitlyEmpty = fal
       fail();
     }
     if (url.origin !== BUPA_ORIGIN || url.username || url.password || url.hash) fail();
+    const ids = [...url.searchParams].filter(([key]) => /^memberid$/i.test(key));
+    if (ids.length > 1 || (ids.length && !ids[0][1].trim())) fail();
+    if (link.memberCard && /\/plan\/?$/i.test(url.pathname) && ids.length !== 1) fail();
     const name = link.memberCard ? memberCardName(link.text) : normal(link.text);
+    if (ids.length) {
+      const id = ids[0][1];
+      if (byId.has(id) && byId.get(id) !== name) fail();
+      byId.set(id, name);
+    }
     // The actual dependant cards exclude the holder. Identical names would be
     // ambiguous people, not a repeated account-holder navigation link.
     if (link.memberCard && name.toLowerCase() === holder.toLowerCase()) fail();
@@ -62,6 +75,7 @@ export function householdNames(profileFields, memberLinks, explicitlyEmpty = fal
   ];
   if (
     names.length > 30 ||
+    (explicitlyEmpty && names.length > 1) ||
     names.some((name) => name.length > 100 || /[\x00-\x1f]/.test(name)) ||
     new Set(names.map((name) => name.toLowerCase())).size !== names.length
   )
@@ -70,9 +84,9 @@ export function householdNames(profileFields, memberLinks, explicitlyEmpty = fal
 }
 
 /** Read visible, labelled fields without collecting credentials, cookies or page captures. */
-export async function discoverHousehold(page) {
+export async function discoverHousehold(page, openPage) {
   const navigate = async (route) => {
-    await page.goto(BUPA_ORIGIN + route, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await openPage(BUPA_ORIGIN + route);
     const url = new URL(page.url());
     if (url.origin !== BUPA_ORIGIN || /login|sign.?in/i.test(url.pathname)) fail();
     if (await page.locator('input[type="password"]').count()) fail();
@@ -121,20 +135,16 @@ export async function discoverHousehold(page) {
         const url = new URL(a.getAttribute('href') || '', location.href);
         return (
           /\/(?:dependants|dependents|member)\/[^/]+\/?$/i.test(url.pathname) ||
-          (a.matches('.m-card-sum-header') &&
-            a.querySelector('h2.m-card-sum-title') &&
-            /\/plan\/?$/i.test(url.pathname) &&
-            [...url.searchParams.keys()].some((key) => /^memberid$/i.test(key)))
+          (a.matches('.m-card-sum-header') && /\/plan\/?$/i.test(url.pathname))
         );
       })
       .map((a) => {
-        const heading = a.matches('.m-card-sum-header')
-          ? a.querySelector('h2.m-card-sum-title')
-          : null;
+        const memberCard = a.matches('.m-card-sum-header');
+        const headings = a.querySelectorAll('h2.m-card-sum-title');
         return {
           href: a.getAttribute('href'),
-          text: heading?.textContent || a.textContent,
-          memberCard: !!heading,
+          text: memberCard ? (headings.length === 1 ? headings[0].textContent : '') : a.textContent,
+          memberCard,
         };
       });
     const empty = /\b(?:you (?:have|do) not have|you have no|no) depend[ae]nts\b/i.test(

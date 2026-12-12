@@ -81,6 +81,47 @@ test('full refresh is a sync-only option and still requires a human in source mo
   assert.equal(value.error.code, 'HUMAN_ACTION_REQUIRED');
   assert.equal(fs.existsSync(path.join(archive, 'master', 'claims.csv')), false);
 });
+
+test('invalid arguments cannot create responses inside a later or ambiguous archive', () => {
+  const { root, archive } = fixture();
+  const output = path.join(archive, 'failure.json');
+  for (const args of [
+    ['--output', output, '--bad', '--data-dir', archive],
+    ['--output', output, '--data-dir', path.join(root, 'other'), '--data-dir', archive],
+    ['--output', output, '--data-dir', 'relative'],
+    ['--output', output, '--data-dir', archive, '--bad'],
+  ]) {
+    const child = spawnSync(process.execPath, ['src/agent.js', 'status', ...args], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(child.status, 2);
+    const response = JSON.parse(child.stdout);
+    validate(responses.status, response);
+    assert.equal(response.error.code, 'INVALID_INPUT');
+    assert.equal(fs.existsSync(output), false);
+  }
+  const external = path.join(root, 'failure.json');
+  const result = invoke('status', archive, ['--output', external, '--bad']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(external, 'utf8')), result.value);
+});
+
+test('claims only return documented member fields and refuse malformed ownership flags', () => {
+  const { archive } = fixture();
+  const household = path.join(archive, 'household.json');
+  const cfg = JSON.parse(fs.readFileSync(household, 'utf8'));
+  cfg.members.m_demo.privateNote = 'Example private note';
+  fs.writeFileSync(household, JSON.stringify(cfg));
+  for (const args of [[], ['--member', 'm_demo']]) {
+    const { value } = invoke('claims', archive, args);
+    assert.deepEqual(value.result.members.m_demo, { displayName: 'Example Person', self: true });
+  }
+  for (const flags of [{ self: 'false' }, { needsConfirmation: 0 }]) {
+    cfg.members.other = { displayName: 'Second Person', ...flags };
+    fs.writeFileSync(household, JSON.stringify(cfg));
+    assert.equal(invoke('claims', archive).value.ok, false);
+  }
+});
 test(
   'converted PDF amounts survive parsing and the agent contract without mixing currency totals',
   { skip: !pdfAvailable },
@@ -164,6 +205,14 @@ test('archive aliases cannot bypass the response destination guard', () => {
     (e) => e.code === 'INVALID_INPUT',
   );
   assert.equal(fs.existsSync(path.join(archive, 'response.json')), false);
+  const redirected = path.join(archive, 'redirected');
+  const external = path.join(root, 'external');
+  fs.mkdirSync(external);
+  fs.symlinkSync(external, redirected, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => reserveResult(path.join(redirected, 'response.json'), archive), {
+    code: 'INVALID_INPUT',
+  });
+  assert.deepEqual(fs.readdirSync(external), []);
 });
 
 test(

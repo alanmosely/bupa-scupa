@@ -203,7 +203,14 @@ test(
   { skip: !available },
   () => {
     const texts = [
-      ...['£100', '£100.00oops', '100,00', '100.005'].map((amount) =>
+      statement({ date: '31/02/2000' }),
+      statement().replace('01/01/2000', '30/02/2000'),
+      statement().replace(
+        'Total payment',
+        '01/01/20000    Dental treatment    £25.00    £20.00\nTotal payment',
+      ),
+      convertedStatement().replaceAll('EUR', 'GBP'),
+      ...['£100', '£100.00oops', '100,00', '100.005', 'N/A', '£125.00    £100.00'].map((amount) =>
         statement().replace('£100.00    £80.00', `${amount}    £80.00`),
       ),
       ...[
@@ -240,6 +247,25 @@ test(
       pdf(root, 'second', OTHER, statement({ ref: OTHER }));
       assert.equal(parse(root).ok, false);
       assert.equal(fs.readFileSync(master, 'utf8'), before);
+    }
+  },
+);
+
+test(
+  'files in place of archive directories block unrelated master changes',
+  { skip: !available },
+  () => {
+    for (const parts of [[], ['second'], ['second', OTHER]]) {
+      const root = fixture();
+      if (parts.length) pdf(root, 'first', REF, statement());
+      const file = path.join(root, 'raw', ...parts);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'Synthetic obstruction');
+      const result = parse(root);
+      assert.equal(result.ok, false);
+      assert.equal(result.error.code, 'PARSE_FAILED');
+      assert.equal(fs.existsSync(path.join(root, 'master', 'claims.csv')), false);
+      assert.equal(fs.readFileSync(file, 'utf8'), 'Synthetic obstruction');
     }
   },
 );

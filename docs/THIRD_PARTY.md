@@ -66,6 +66,20 @@ build packages retain their MIT or Blue Oak licences and are not shipped in the
 app. The packaged npm runtime dependency remains Playwright Core 1.63.0.
 Electron, FFmpeg and Xpdf versions and source pins are unchanged.
 
+## Windows build dependencies — 12 December 2026
+
+The Windows build uses electron-builder 26.18.0 and cross-spawn 7.1.2 (MIT).
+The lockfile also pins tar 8.1.8, glob 14.0.6 and minimatch 11.0.12
+(Blue Oak). Source verification streams each tar entry through SHA-256 and
+checks the existing content pins. Electron, FFmpeg, Xpdf and the packaged
+Playwright dependency are unchanged.
+
+The overrides align ASAR inspection and packaging on @electron/asar 4.3.2
+(MIT). The Squirrel installer peer pulls in an older rimraf. Its glob override
+is scoped to that unused installer. The Windows targets are NSIS and ZIP.
+Revisit the overrides before enabling Squirrel or adding native modules, since
+old glob callbacks and tar stream APIs differ from the current versions.
+
 ## Browser dependency
 
 Sync uses installed Edge, falling back to Chrome, through
