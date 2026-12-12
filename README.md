@@ -36,13 +36,25 @@ additional sorting. You can also sort with the column headings. The **Views** me
 lets you save and reuse these settings for this archive.
 **Export shown claims** exports the current results in the same order.
 
-## 0.4.1 maintenance candidate
+## What's new in 0.4.1
 
-The [0.4.1 upgrade notes](docs/RELEASE_NOTES_0.4.1.md) cover statement
-validation, PDF checks, backups, filtering and recovery. The published
-downloads below are for 0.4.0.
+[Portable EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.1/bupa-scupa-x64.exe) ·
+[Application ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.1/bupa-scupa-0.4.1-x64.zip) ·
+[Source ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.1/bupa-scupa-0.4.1-source.zip) ·
+[SHA-256 checksums](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.1/SHA256SUMS.txt)
 
-## What's new in 0.4.0
+Version 0.4.1 flags ambiguous statement amounts, checks current PDFs against
+saved checksums and catches backup omissions caused by file name capitalisation.
+**Total paid** includes negative corrections. Selecting a received month
+keeps your existing date filters.
+
+Before upgrading, close SCUPA and make a private copy of your entire archive.
+Read the [0.4.1 upgrade notes](docs/RELEASE_NOTES_0.4.1.md#upgrade) before
+rechecking PDFs or returning to 0.4.0. The Windows x64 downloads are unsigned.
+[Validation](docs/VALIDATION.md) used synthetic data on Windows 11. Live sync
+and a fresh Windows installation remain unverified.
+
+## Previous release 0.4.0
 
 [Download the 0.4.0 EXE](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-x64.exe),
 [application ZIP](https://github.com/alanmosely/bupa-scupa/releases/download/v0.4.0/bupa-scupa-0.4.0-x64.zip),
