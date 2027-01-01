@@ -34,16 +34,16 @@
     "playwright-core": "1.63.0"
   },
   "devDependencies": {
-    "@electron/asar": "4.3.2",
+    "@electron/asar": "4.3.4",
     "@eslint/js": "10.0.1",
-    "@types/node": "24.19.1",
-    "ajv": "8.20.0",
+    "@types/node": "24.19.5",
+    "ajv": "8.21.0",
     "electron": "44.9.3",
     "electron-builder": "26.18.0",
-    "eslint": "10.15.0",
-    "prettier": "3.9.9",
-    "tar": "8.1.8",
-    "typescript": "7.0.2",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "tar": "8.2.3",
+    "typescript": "7.1.2",
     "yauzl": "3.4.0",
     "yazl": "3.3.1"
   },
@@ -59,7 +59,7 @@
         "glob": "14.0.6"
       }
     },
-    "@electron/asar": "4.3.2"
+    "@electron/asar": "4.3.4"
   },
   "build": {
     "appId": "org.bupa-scupa.desktop",
